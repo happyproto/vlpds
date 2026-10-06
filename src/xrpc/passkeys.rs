@@ -379,6 +379,21 @@ pub(super) async fn check_password(app: &App, did: &str, password: &str) -> XRes
     Ok(acct)
 }
 
+/// `check_password`, or for a first-party OAuth token (the app never holds
+/// the password) a recent sign-in in its place: `server::recent_sign_in`.
+pub(super) async fn confirm_owner(
+    app: &App,
+    creds: &super::authn::Credentials,
+    did: &str,
+    password: &str,
+) -> XResult<Account> {
+    if matches!(creds, super::authn::Credentials::OAuth { .. }) {
+        super::server::recent_sign_in(app, creds)?;
+        return app.account(did).await;
+    }
+    check_password(app, did, password).await
+}
+
 fn clean_name(name: &str) -> XResult<String> {
     let n: String = name.trim().chars().filter(|c| !c.is_control()).collect();
     if n.is_empty() || n.chars().count() > MAX_NAME {
@@ -444,7 +459,7 @@ async fn start_registration(
     Json(inp): Json<StartIn>,
 ) -> XResult<Json<J>> {
     let did = owner(&creds)?;
-    let acct = check_password(&app, &did, &inp.password).await?;
+    let acct = confirm_owner(&app, &creds, &did, &inp.password).await?;
     // after the password, so a wrong one doesn't spend the day's additions
     crate::ratelimit::check(&[&crate::ratelimit::PASSKEY_REGISTER_ACCOUNT], &did, 1)?;
     let p = load(&app, &did).await?;
@@ -658,7 +673,7 @@ struct RemoveIn {
 /// are checked against the row when they're used), or everything.
 async fn remove_passkey(State(app): AppState, Auth(creds): Auth, Json(inp): Json<RemoveIn>) -> XResult<Json<J>> {
     let did = owner(&creds)?;
-    check_password(&app, &did, &inp.password).await?;
+    confirm_owner(&app, &creds, &did, &inp.password).await?;
     let gone = 'cas: {
         let _g = crate::totp::lock(&did).await;
         for _ in 0..CAS_ROUNDS {

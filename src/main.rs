@@ -826,6 +826,15 @@ struct Args {
     /// a forwarding node passes the client address over the internal token).
     #[arg(long, env = "VLPDS_TRUSTED_PROXIES", value_delimiter = ',')]
     trusted_proxies: Vec<String>,
+    /// OAuth client_ids (comma-separated) trusted like a password session,
+    /// for this PDS's own apps: account security, app passwords and invite
+    /// codes accept their tokens.
+    #[arg(long, env = "VLPDS_FIRST_PARTY_CLIENTS", value_delimiter = ',')]
+    first_party_clients: Vec<String>,
+    /// How recent a first-party client's sign-in must be to change how the
+    /// account signs in (in place of asking for the password again).
+    #[arg(long, env = "VLPDS_FIRST_PARTY_REAUTH_SECS", default_value_t = 600)]
+    first_party_reauth_secs: i64,
     /// HTTP/2 connections (over peer mTLS) to each peer node; requests
     /// round-robin.
     #[arg(long, env = "VLPDS_PEER_CONNECTIONS", default_value_t = vlpds::http::DEFAULT_PEER_CONNECTIONS)]
@@ -1676,6 +1685,8 @@ async fn run(args: Args) -> anyhow::Result<()> {
             )?)),
             None => None,
         },
+        first_party_clients: args.first_party_clients.clone(),
+        first_party_reauth_secs: args.first_party_reauth_secs,
         peer_connections: args.peer_connections,
         peer_tls,
         rate_limit_bypass_key: args.rate_limit_bypass_key.clone(),

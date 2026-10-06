@@ -98,6 +98,9 @@ pub struct RequestData {
     /// removing it ends what it signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_cred: Option<String>,
+    /// When the account signed in for this approval.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_time: Option<i64>,
     /// `--spaces`: the collections each space type declared, by type, as
     /// resolved for the consent screen. A bare grant that writes gets these
     /// and nothing wider, at the code exchange and every refresh.
@@ -211,6 +214,10 @@ pub struct Session {
     /// removing it ends what it signed in.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub auth_cred: Option<String>,
+    /// The approval's sign-in time (Request::auth_time), for first-party
+    /// clients' recent-sign-in checks.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub auth_time: Option<i64>,
     /// `--spaces`: the collections each space type declared, by type, as
     /// resolved for the consent screen. A bare grant that writes gets these
     /// and nothing wider, at the code exchange and every refresh.
@@ -477,6 +484,7 @@ mod tests {
             device_id: None,
             request_id: None,
             auth_cred: None,
+            auth_time: None,
             space_collections: None,
             created_ip: None,
             ip: None,

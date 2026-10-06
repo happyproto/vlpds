@@ -26,6 +26,11 @@ pub enum Credentials {
         did: String,
         client_id: String,
         scopes: super::oauth::ScopeSet,
+        /// One of `--first-party-clients`: trusted like a password session.
+        first_party: bool,
+        /// When the account signed in for the authorization behind this
+        /// token (None: issued before vlpds recorded it).
+        auth_time: Option<i64>,
     },
     /// The admin token, or (`operator`) a login the admin listener's proxy
     /// named ([`crate::admin_proxy`]), which the audit log records.

@@ -182,7 +182,7 @@ pub fn routes() -> Router<Arc<App>> {
 /// factor is on.
 async fn regenerate(State(app): AppState, Auth(creds): Auth, Json(inp): Json<RegenerateIn>) -> XResult<Json<J>> {
     let did = super::server::full_access(&creds)?;
-    let acct = super::passkeys::check_password(&app, &did, &inp.password).await?;
+    let acct = super::passkeys::confirm_owner(&app, &creds, &did, &inp.password).await?;
     if !crate::totp::enabled_for(&app, &acct).await? && !super::passkeys::has_any(&app, &did).await? {
         return Err(XrpcError::bad("InvalidRequest", "Recovery codes come with an authenticator app or a passkey"));
     }

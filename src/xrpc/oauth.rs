@@ -427,6 +427,7 @@ async fn par_inner(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<J, OAu
         consumed: None,
         auth_epoch: String::new(),
         auth_cred: None,
+        auth_time: None,
         space_collections: None,
     };
     store::put_request(app, &id, Some(&req)).await?;
@@ -1089,14 +1090,19 @@ async fn issue_code(app: &App, mut flow: Flow, did: &str) -> Response {
     }
     // the code's session is created only while this login's credential
     // epoch is current (code_grant)
-    let Some((epoch, auth_cred)) =
-        flow.device.accounts.iter().find(|a| a.did == did).map(|a| (a.auth_epoch.clone(), a.auth_cred.clone()))
+    let Some((epoch, auth_cred, auth_time)) = flow
+        .device
+        .accounts
+        .iter()
+        .find(|a| a.did == did)
+        .map(|a| (a.auth_epoch.clone(), a.auth_cred.clone(), a.authenticated_at))
     else {
         return login_page(app, &flow, "", Some("Please sign in again"), StatusCode::UNAUTHORIZED);
     };
     let code = store::new_code(&flow.id);
     flow.req.auth_epoch = epoch;
     flow.req.auth_cred = auth_cred;
+    flow.req.auth_time = Some(auth_time);
     flow.req.did = Some(did.to_string());
     flow.req.code_hash = Some(store::hash_secret(&code));
     flow.req.expires_at = now_secs() + AUTHORIZATION_INACTIVITY_TIMEOUT;
@@ -2073,6 +2079,7 @@ async fn code_grant(
         device_id: req.device_id.clone(),
         request_id: Some(rid.clone()),
         auth_cred: req.auth_cred.clone(),
+        auth_time: req.auth_time,
         space_collections: req.space_collections.clone(),
         created_ip: ip.clone(),
         ip,
@@ -2382,15 +2389,16 @@ pub async fn verify_dpop(app: &App, token: &str, parts: &Parts) -> XResult<Crede
     if acct.is_ok_and(|a| super::server::is_takendown_account(&a)) {
         return Err(super::takedown_error());
     }
-    match s {
-        Some(s) if s.token_id == jti && s.client_id == client_id => {}
+    let auth_time = match s {
+        Some(s) if s.token_id == jti && s.client_id == client_id => s.auth_time,
         _ => return Err(dpop_fail("invalid_token", "Token has been revoked")),
-    }
+    };
     let scopes = ScopeSet::new(jwt.claim_str("scope").unwrap_or(""));
     if !scopes.has("atproto") {
         return Err(dpop_fail("invalid_token", "OAuth token does not have \"atproto\" scope"));
     }
-    Ok(Credentials::OAuth { did: did.to_string(), client_id: client_id.to_string(), scopes })
+    let first_party = app.config.first_party_clients.iter().any(|c| c == client_id);
+    Ok(Credentials::OAuth { did: did.to_string(), client_id: client_id.to_string(), scopes, first_party, auth_time })
 }
 
 pub(super) fn redirect_to(path: &str) -> Response {
@@ -3009,10 +3017,11 @@ async fn account_revoke(State(app): AppState, headers: HeaderMap, body: AxBytes)
     redirect_to("/oauth/account")
 }
 
-/// Only full account sessions (password login) may manage OAuth grants.
+/// Only full account sessions (password login, or this PDS's own app: a
+/// `--first-party-clients` token) may manage OAuth grants.
 fn full_session(creds: &Credentials) -> XResult<String> {
     match creds {
-        Credentials::Session { did } => Ok(did.clone()),
+        Credentials::Session { did } | Credentials::OAuth { did, first_party: true, .. } => Ok(did.clone()),
         _ => Err(XrpcError {
             status: StatusCode::FORBIDDEN,
             error: "InsufficientScope".into(),

@@ -71,6 +71,7 @@ pub fn passkey_row_fixtures(did: &str) -> Vec<PrivateRow> {
         device_id: Some("dev-passkey".into()),
         request_id: Some("req-passkey".into()),
         auth_cred: Some(cred.clone()),
+        auth_time: None,
         space_collections: None,
         created_ip: None,
         ip: None,
@@ -126,6 +127,7 @@ pub fn federated_row_fixtures(did: &str) -> Vec<PrivateRow> {
         device_id: Some("dev-federated".into()),
         request_id: Some("req-federated".into()),
         auth_cred: Some(fed.clone()),
+        auth_time: None,
         space_collections: None,
         created_ip: None,
         ip: None,
@@ -248,6 +250,7 @@ fn shared_fixture_rows(did: &str) -> Vec<PrivateRow> {
         consumed: Some(("ses-fixture".into(), "tok-1".into())),
         auth_epoch: String::new(),
         auth_cred: None,
+        auth_time: None,
         space_collections: None,
     };
     let ses = o::Session {
@@ -267,6 +270,7 @@ fn shared_fixture_rows(did: &str) -> Vec<PrivateRow> {
         device_id: Some("dev-fixture".into()),
         request_id: Some("req-fixture".into()),
         auth_cred: None,
+        auth_time: None,
         space_collections: None,
         created_ip: None,
         ip: None,

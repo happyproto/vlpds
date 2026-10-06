@@ -294,6 +294,7 @@ mod tests {
             device_id: None,
             request_id: None,
             auth_cred: None,
+            auth_time: None,
             space_collections: None,
             created_ip: None,
             ip: None,

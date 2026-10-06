@@ -872,6 +872,7 @@ async fn update_sign_in_security(
     Json(inp): Json<UpdateIn>,
 ) -> XResult<StatusCode> {
     let did = owner_did(&creds)?;
+    super::server::recent_sign_in(&app, &creds)?;
     let acct = app.account(&did).await?;
     for _ in 0..CAS_ROUNDS {
         let raw = app.get_private(&did, PREFS).await?;

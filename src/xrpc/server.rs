@@ -278,12 +278,14 @@ fn user_did(creds: &Credentials) -> XResult<String> {
     creds.did().map(str::to_string).ok_or_else(|| XrpcError::auth("user credentials required"))
 }
 
-/// The reference's ACCESS_FULL (OAuth refused).
+/// The reference's ACCESS_FULL (OAuth refused, except a
+/// `--first-party-clients` token: this PDS's own app).
 pub(super) fn full_access(creds: &Credentials) -> XResult<String> {
     match creds {
         // takendown tokens only reach the methods that accept them
         Credentials::Session { did } | Credentials::Takendown { did } => Ok(did.clone()),
         Credentials::AppPassword { .. } => Err(bad_scope()),
+        Credentials::OAuth { did, first_party: true, .. } => Ok(did.clone()),
         Credentials::OAuth { .. } => Err(oauth_forbidden()),
         Credentials::Admin { .. }
         | Credentials::ModService { .. }
@@ -292,7 +294,8 @@ pub(super) fn full_access(creds: &Credentials) -> XResult<String> {
     }
 }
 
-/// The reference's ACCESS_STANDARD (OAuth and scoped app passwords refused).
+/// The reference's ACCESS_STANDARD (OAuth and scoped app passwords refused,
+/// except a `--first-party-clients` OAuth token).
 fn standard_no_oauth(creds: &Credentials) -> XResult<String> {
     match creds {
         Credentials::AppPassword { scopes: Some(_), .. } => {
@@ -301,11 +304,29 @@ fn standard_no_oauth(creds: &Credentials) -> XResult<String> {
         Credentials::Session { did } | Credentials::AppPassword { did, .. } | Credentials::Takendown { did } => {
             Ok(did.clone())
         }
+        Credentials::OAuth { did, first_party: true, .. } => Ok(did.clone()),
         Credentials::OAuth { .. } => Err(oauth_forbidden()),
         Credentials::Admin { .. }
         | Credentials::ModService { .. }
         | Credentials::UserServiceAuth { .. }
         | Credentials::SpaceCredential { .. } => Err(XrpcError::auth("user credentials required")),
+    }
+}
+
+/// For a change to how the account signs in. A first-party OAuth token
+/// needs a sign-in within `--first-party-reauth-secs`, since nothing else
+/// stands between a stolen token and a takeover. On `ReauthRequired` the app
+/// signs in again (OAuth `prompt=login`). Other credentials pass: a password
+/// session is its own proof, and third-party OAuth never gets this far.
+pub(super) fn recent_sign_in(app: &App, creds: &Credentials) -> XResult<()> {
+    let Credentials::OAuth { auth_time, .. } = creds else {
+        return Ok(());
+    };
+    let fresh = auth_time.is_some_and(|t| crate::oauth::util::now_secs() - t <= app.config.first_party_reauth_secs);
+    if fresh {
+        Ok(())
+    } else {
+        Err(err(StatusCode::FORBIDDEN, "ReauthRequired", "Sign in again to change how this account signs in"))
     }
 }
 
@@ -2241,6 +2262,7 @@ async fn create_app_password(
     Json(inp): Json<CreateAppPasswordIn>,
 ) -> XResult<Json<J>> {
     let did = full_access(&creds)?;
+    recent_sign_in(&app, &creds)?;
     let acct = app.account(&did).await?;
     if is_takendown_account(&acct) {
         return Err(takedown_error());
@@ -3481,6 +3503,7 @@ pub(super) async fn reset_second_factors(app: &App, did: &str, revoke_sessions: 
 
 async fn setup_totp(State(app): AppState, Auth(creds): Auth) -> XResult<Json<J>> {
     let did = full_access(&creds)?;
+    recent_sign_in(&app, &creds)?;
     let acct = app.account(&did).await?;
     let _g = crate::totp::lock(&did).await;
     let secret = crate::totp::base32_encode(&crate::totp::generate_secret());
@@ -3548,12 +3571,14 @@ async fn confirm_totp(State(app): AppState, Auth(creds): Auth, Json(inp): Json<C
 struct DisableTotpIn {
     code: Option<String>,
     recovery_code: Option<String>,
+    /// Empty only for a first-party OAuth token (`passkeys::confirm_owner`).
+    #[serde(default)]
     password: String,
 }
 
 async fn disable_totp(State(app): AppState, Auth(creds): Auth, Json(inp): Json<DisableTotpIn>) -> XResult<StatusCode> {
     let did = full_access(&creds)?;
-    super::passkeys::check_password(&app, &did, &inp.password).await?;
+    super::passkeys::confirm_owner(&app, &creds, &did, &inp.password).await?;
     'cas: {
         let _g = crate::totp::lock(&did).await;
         for _ in 0..crate::totp::CAS_ROUNDS {

@@ -139,6 +139,11 @@ pub struct Config {
     /// Operator identity from a proxy's header, read on the admin listener
     /// only ([`spawn_admin_listener`]). None: token auth alone.
     pub admin_proxy: Option<Arc<crate::admin_proxy::Settings>>,
+    /// OAuth client_ids trusted like a password session: their tokens pass
+    /// `full_access` and `standard_no_oauth`. Changes to how the account
+    /// signs in also need a sign-in within `first_party_reauth_secs`.
+    pub first_party_clients: Vec<String>,
+    pub first_party_reauth_secs: i64,
     pub peer_connections: usize,
     /// None: a lone node, with no peer listener, no `/internal/*`, and peer
     /// calls that fail.
@@ -345,6 +350,8 @@ impl Default for Config {
             rate_limits_enabled: true,
             trusted_proxies: Vec::new(),
             admin_proxy: None,
+            first_party_clients: Vec::new(),
+            first_party_reauth_secs: 600,
             peer_connections: crate::http::DEFAULT_PEER_CONNECTIONS,
             peer_tls: None,
             rate_limit_bypass_key: None,
