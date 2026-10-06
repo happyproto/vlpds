@@ -1091,3 +1091,47 @@ async fn flagged_passkeys_point_to_recovery_codes() {
     let j: J = r.json().await.unwrap();
     assert_eq!(j["error"], json!("PasskeyFlagged"), "{j}");
 }
+
+// ---------------------------------------------------------------- related origins (poasters.club patch)
+
+/// `--passkey-related-origins`: a listed origin registers for our RP ID
+/// (the browser checks /.well-known/webauthn first); others are refused,
+/// and the RP ID itself must still be ours.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn related_origins_register() {
+    const APP: &str = "https://app.example";
+    let s = TestServer::spawn_with(|c| c.passkey_related_origins = vec![APP.into()]).await;
+    let a = s.create_account("pkrel").await;
+
+    let wk: J = reqwest::get(format!("{}/.well-known/webauthn", s.url)).await.unwrap().json().await.unwrap();
+    assert_eq!(wk, json!({"origins": [APP]}));
+
+    let start = || async {
+        s.xrpc.post("vlpds.server.startPasskeyRegistration", &json!({"password": a.password}), &a.auth()).await.ok()
+    };
+    for l in [
+        Lie { origin: Some("https://evil.example".into()), ..Default::default() },
+        Lie { origin: Some(APP.into()), rp_id: Some("app.example".into()), ..Default::default() },
+    ] {
+        let opts = start().await;
+        let cred = SoftKey::new(&s.url).register(&opts, &l);
+        s.xrpc
+            .post("vlpds.server.finishPasskeyRegistration", &json!({"name": "x", "credential": cred}), &a.auth())
+            .await
+            .err(400, "PasskeyRefused");
+    }
+    let opts = start().await;
+    let cred = SoftKey::new(&s.url).register(&opts, &Lie { origin: Some(APP.into()), ..Default::default() });
+    s.xrpc
+        .post("vlpds.server.finishPasskeyRegistration", &json!({"name": "app", "credential": cred}), &a.auth())
+        .await
+        .ok();
+    assert_eq!(list(&s, &a).await["passkeys"][0]["name"], json!("app"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn no_related_origins_by_default() {
+    let s = TestServer::spawn().await;
+    let r = reqwest::get(format!("{}/.well-known/webauthn", s.url)).await.unwrap();
+    assert_eq!(r.status(), 404);
+}

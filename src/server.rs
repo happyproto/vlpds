@@ -144,6 +144,9 @@ pub struct Config {
     /// signs in also need a sign-in within `first_party_reauth_secs`.
     pub first_party_clients: Vec<String>,
     pub first_party_reauth_secs: i64,
+    /// Other origins that may register passkeys for this RP ID (WebAuthn
+    /// related origins, served at /.well-known/webauthn).
+    pub passkey_related_origins: Vec<String>,
     pub peer_connections: usize,
     /// None: a lone node, with no peer listener, no `/internal/*`, and peer
     /// calls that fail.
@@ -352,6 +355,7 @@ impl Default for Config {
             admin_proxy: None,
             first_party_clients: Vec::new(),
             first_party_reauth_secs: 600,
+            passkey_related_origins: Vec::new(),
             peer_connections: crate::http::DEFAULT_PEER_CONNECTIONS,
             peer_tls: None,
             rate_limit_bypass_key: None,

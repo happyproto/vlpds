@@ -503,6 +503,11 @@ pub fn client_data_challenge(b: &[u8]) -> Result<Vec<u8>, Fail> {
     b64u_strict(&client_data(b)?.challenge).ok_or(Fail::Challenge)
 }
 
+/// The origin a `clientDataJSON` claims, unchecked.
+pub fn client_data_origin(b: &[u8]) -> Result<String, Fail> {
+    Ok(client_data(b)?.origin)
+}
+
 fn check_client_data(b: &[u8], ty: &str, challenge: &[u8], rp: &Rp) -> Result<(), Fail> {
     let c = client_data(b)?;
     if c.ty != ty {

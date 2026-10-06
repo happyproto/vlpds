@@ -835,6 +835,11 @@ struct Args {
     /// account signs in (in place of asking for the password again).
     #[arg(long, env = "VLPDS_FIRST_PARTY_REAUTH_SECS", default_value_t = 600)]
     first_party_reauth_secs: i64,
+    /// Other origins (comma-separated, e.g. https://app.example.com) that may
+    /// register passkeys for this server's RP ID, listed at
+    /// /.well-known/webauthn. Passkey sign-ins stay on this origin.
+    #[arg(long, env = "VLPDS_PASSKEY_RELATED_ORIGINS", value_delimiter = ',')]
+    passkey_related_origins: Vec<String>,
     /// HTTP/2 connections (over peer mTLS) to each peer node; requests
     /// round-robin.
     #[arg(long, env = "VLPDS_PEER_CONNECTIONS", default_value_t = vlpds::http::DEFAULT_PEER_CONNECTIONS)]
@@ -1687,6 +1692,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         },
         first_party_clients: args.first_party_clients.clone(),
         first_party_reauth_secs: args.first_party_reauth_secs,
+        passkey_related_origins: args.passkey_related_origins.clone(),
         peer_connections: args.peer_connections,
         peer_tls,
         rate_limit_bypass_key: args.rate_limit_bypass_key.clone(),

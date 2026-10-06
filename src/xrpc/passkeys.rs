@@ -347,6 +347,18 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/xrpc/vlpds.server.removePasskey", post(remove_passkey))
         .route("/xrpc/vlpds.server.startPasskeySignIn", post(start_sign_in))
         .route("/xrpc/vlpds.server.createPasskeySession", post(create_session))
+        .route("/.well-known/webauthn", get(related_origins))
+}
+
+/// WebAuthn related origins: the browser reads this before letting another
+/// origin use our RP ID. 404 when none are configured.
+async fn related_origins(State(app): AppState) -> axum::response::Response {
+    use axum::response::IntoResponse;
+    let origins = &app.config.passkey_related_origins;
+    if origins.is_empty() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    Json(json!({ "origins": origins })).into_response()
 }
 
 const TRANSPORTS: [&str; 6] = ["usb", "nfc", "ble", "internal", "hybrid", "smart-card"];
@@ -595,7 +607,14 @@ fn verify_new(app: &App, binding: &str, c: &RegistrationIn) -> Result<(Cred, web
     let now = now_secs();
     let challenge = webauthn::client_data_challenge(&cdj)?;
     let ch = webauthn::open_challenge(&challenge_key(app), "register", binding, &challenge, now)?;
-    let rp = rp(app).map_err(|_| Fail::RpId)?;
+    let mut rp = rp(app).map_err(|_| Fail::RpId)?;
+    // a related origin (/.well-known/webauthn) registers for this RP ID too;
+    // the RP ID check is unchanged. Sign-ins stay on our own origin.
+    if let Ok(o) = webauthn::client_data_origin(&cdj) {
+        if app.config.passkey_related_origins.contains(&o) {
+            rp.origin = o;
+        }
+    }
     let r = webauthn::verify_registration(&rp, &challenge, &raw_id, &cdj, &att, false)?;
     let mut transports: Vec<String> = Vec::new();
     for t in c.response.transports.iter().take(TRANSPORTS.len()) {
