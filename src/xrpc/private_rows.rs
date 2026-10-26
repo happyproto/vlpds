@@ -252,6 +252,7 @@ fn shared_fixture_rows(did: &str) -> Vec<PrivateRow> {
         auth_cred: None,
         auth_time: None,
         space_collections: None,
+        passkey_signup: None,
     };
     let ses = o::Session {
         id: "ses-fixture".into(),
