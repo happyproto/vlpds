@@ -1453,6 +1453,11 @@ async fn describe_server(State(app): AppState) -> Json<J> {
     if app.config.controlled_accounts {
         vl.insert("controlledAccounts".into(), json!(true));
     }
+    if let Some(d) = &app.config.app_directory {
+        // the account page names it: "Find an app on atstore.fyi"
+        let host = reqwest::Url::parse(d).ok().and_then(|u| u.host_str().map(String::from));
+        vl.insert("appDirectory".into(), json!(host.unwrap_or_else(|| d.clone())));
+    }
     if app.config.require_email_confirmation {
         // sign up with vlpds.account.startSignup, not createAccount
         vl.insert("signupEmailConfirmation".into(), json!(true));

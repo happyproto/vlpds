@@ -80,6 +80,7 @@ that don't know about it keep working.
 | Full access | none | the same as any app password |
 | Post only | `repo?collection=…&action=create&action=delete` for posts, likes, reposts and follows, plus `blob:*/*` | post, delete, like, repost, follow and upload |
 | Read only | `rpc:*?aud=<AppView>#bsky_appview` | anything served by the AppView, so feeds and notifications, but no repo writes |
+| Only what the app asks for (`--app-directory`) | the `scope` in the app's OAuth client metadata, permission sets expanded | what the app would get if it signed in with OAuth |
 | Custom | whatever you type | what those scopes allow |
 
 A scoped password gets what both the app password and its scopes allow. Its scopes can't add anything
@@ -97,6 +98,30 @@ password reaches space data (an unscoped one gets none). They must be concrete: 
 when an OAuth grant is made and an app password has no such step. "Read only" isn't strictly read
 only. The AppView's `rpc:*` also covers its few writes (mutes, saved feeds, marking notifications seen),
 because the scope syntax can't tell a query from a procedure.
+
+#### Starting from an app
+
+With `--app-directory` (`VLPDS_APP_DIRECTORY`) set to an app directory that serves
+`fyi.atstore.directory.searchListings` and `getListing` (such as `https://atstore.fyi`), the account
+page offers "Only what the app asks for": find the app, and the password gets the scopes the app asks
+for when it signs in with OAuth. `describeServer` names the directory's host under `vlpds.appDirectory`.
+Without the flag the two methods below answer 501.
+
+- `vlpds.account.searchApps?q=&limit=` (full session) searches the directory and returns
+  `{apps: [{uri, name, tagline?, category?}]}`.
+- `vlpds.account.getAppScopes?uri=` (a listing's AT URI), or `?clientId=` (a client metadata URL for an
+  app that isn't listed), finds the app's client metadata and returns `{clientId, name?, clientUri?,
+  requested, scopes, sets, skipped}`. The directory gives an app's website, not its metadata, so the
+  server probes for it: the listing's URL, then the usual client-metadata paths on its origin and on its
+  `api.` host, all at once. A candidate counts only if it loads as an OAuth client would (through the
+  SSRF-guarded fetch, its `client_id` being its own URL). Each `include:` set is resolved and expanded
+  into its permissions, recorded in `sets`. Any scope an app password can't carry, and any set that
+  doesn't resolve, is listed in `skipped` with the reason. `scopes` is ready for `createAppPassword`.
+
+The expansion is a snapshot. As with any scoped password, the scopes never change after creation, so a
+later change to the app's permission set doesn't reach a password made from it. The page shows the
+scopes before the password is created and can hand them to Custom for editing. It checks "Allow access
+to direct messages" when they include a chat scope.
 
 ## The OAuth flow
 

@@ -23,6 +23,7 @@ mod admin_cli;
 mod admin_cluster;
 mod admin_proxy;
 mod api_mail;
+mod app_directory;
 mod app_password_space_scopes;
 mod app_passwords;
 mod auth;

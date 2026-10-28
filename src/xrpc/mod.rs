@@ -14,6 +14,7 @@ pub mod changes;
 mod console;
 mod console_accounts;
 mod console_storage;
+mod app_directory;
 mod controlled;
 pub mod crawlers;
 mod ctl_load;
@@ -295,6 +296,7 @@ pub fn router(app: Arc<App>) -> Router {
             Router::new()
                 .merge(server::routes())
                 .merge(controlled::routes())
+                .merge(app_directory::routes())
                 .merge(signin::routes())
                 .merge(passkeys::routes())
                 .merge(mfa::routes())

@@ -132,6 +132,10 @@ pub struct Config {
     pub controlled_accounts: bool,
     /// The default cap on accounts one controller creates (0: unlimited).
     pub controlled_accounts_per_controller: u32,
+    /// An app directory speaking fyi.atstore.directory.* (such as
+    /// https://atstore.fyi) that scoped app passwords may start from
+    /// (src/xrpc/app_directory.rs). None: off.
+    pub app_directory: Option<String>,
     /// None: accounts never earn codes.
     pub invite_interval: Option<Duration>,
     /// 0: from account creation.
@@ -366,6 +370,7 @@ impl Default for Config {
             require_email_confirmation: false,
             controlled_accounts: false,
             controlled_accounts_per_controller: 50,
+            app_directory: None,
             invite_interval: None,
             invite_epoch_ms: 0,
             mod_service_did: None,

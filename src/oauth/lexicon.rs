@@ -444,6 +444,42 @@ pub async fn build_token_scope_cached(
     Ok(concrete.join(" "))
 }
 
+/// `scope` with each `include:` replaced by the permissions its set grants
+/// now, and the sets' titles: a scoped app password's starting point taken
+/// from an app's client metadata (src/xrpc/app_directory.rs). Unlike a
+/// token's, the result is a snapshot, so a set changed later doesn't
+/// change a password made from it. A set that doesn't resolve is left out,
+/// with why.
+pub async fn expand_includes(app: &Arc<App>, scope: &str) -> ExpandedScope {
+    let mut x = ExpandedScope::default();
+    for s in scope.split_whitespace() {
+        let Some(inc) = IncludeScope::parse(s) else {
+            x.scopes.push(s.to_string());
+            continue;
+        };
+        match permission_set_cached(app, &inc.nsid).await {
+            Ok(set) => {
+                x.scopes.extend(inc.to_permissions(&set, app.config.spaces).iter().map(|p| p.to_scope_string()));
+                x.sets.push((inc.nsid.clone(), set.get("title").and_then(|t| t.as_str()).map(String::from)));
+            }
+            Err(e) => x.unresolved.push((s.to_string(), e)),
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    x.scopes.retain(|s| seen.insert(s.clone()));
+    x
+}
+
+#[derive(Default)]
+pub struct ExpandedScope {
+    pub scopes: Vec<String>,
+    /// (NSID, title) of each set expanded.
+    pub sets: Vec<(String, Option<String>)>,
+    /// (include: scope, why) of each set that didn't resolve.
+    pub unresolved: Vec<(String, String)>,
+}
+
+
 /// Each `include:` scope's set, looked up on its own: one that fails
 /// doesn't take the others with it.
 pub async fn permission_sets_for_scope(app: &App, scope: &str) -> Vec<(IncludeScope, Result<J, String>)> {

@@ -3152,6 +3152,16 @@ table.data.rl-side-table td {
   border-color: var(--accent);
   background: var(--accent-wash);
 }
+button.ap-choice {
+  font: inherit;
+  color: inherit;
+  background: none;
+  text-align: left;
+  width: 100%;
+}
+button.ap-choice:hover:not(:disabled) {
+  border-color: var(--accent);
+}
 .ap-choice > input {
   margin-top: 5px;
   accent-color: var(--accent);

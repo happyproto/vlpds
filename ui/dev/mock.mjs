@@ -176,6 +176,29 @@ function handle(nsid, body, method) {
       return { body: { passwords: [] } }
     case 'vlpds.oauth.listSessions':
       return { body: { sessions: oauthSessions } }
+    case 'com.atproto.server.describeServer':
+      return { body: { did: 'did:web:localhost', availableUserDomains: ['.example.com'], vlpds: { appDirectory: 'atstore.fyi' } } }
+    case 'vlpds.account.searchApps':
+      return {
+        body: {
+          apps: [
+            { uri: 'at://did:plc:mock/fyi.atstore.listing.detail/1', name: 'Smoke Signal', tagline: 'Events and RSVPs on atproto', category: 'Events' },
+            { uri: 'at://did:plc:mock/fyi.atstore.listing.detail/2', name: 'Frontpage', tagline: 'Link aggregation on atproto', category: 'Social' },
+          ],
+        },
+      }
+    case 'vlpds.account.getAppScopes':
+      return {
+        body: {
+          clientId: 'https://smokesignal.events/oauth-client-metadata.json',
+          name: 'Smoke Signal',
+          requested: 'atproto include:events.smokesignal.authFull blob:image/* include:events.smokesignal.gone',
+          scopes:
+            'atproto repo:community.lexicon.calendar.event repo:community.lexicon.calendar.rsvp repo:events.smokesignal.profile blob:image/*',
+          sets: [{ nsid: 'events.smokesignal.authFull', title: 'Smoke Signal' }],
+          skipped: [{ scope: 'include:events.smokesignal.gone', reason: 'Lexicon not found' }],
+        },
+      }
     case 'vlpds.server.getSignInSecurity':
       return { body: { oauthOnly: false, blockAppPasswords: false, alerts: { password: true, appPassword: true }, alertsPerDay: 5, secondFactor: false, trustDays: 30, trustedBrowsers: [], recentSignIns: [] } }
     default:

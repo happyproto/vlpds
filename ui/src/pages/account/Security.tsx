@@ -10,6 +10,7 @@ import { SignInMethods } from './SignInMethods'
 import { SignInSecurity } from './SignIns'
 import { listCharacters, serverRunsCharacters, type Character } from './Characters'
 import { Passkeys, RecoveryCodes, SavedCodes } from './Passkeys'
+import { AppScopePicker, serverAppDirectory, wantsChat, type AppScopes } from './AppScopePicker'
 
 export function Security() {
   const [ver, setVer] = useState(0)
@@ -174,7 +175,7 @@ function Totp({ onChange }: { onChange: () => void }) {
 
 type AppPassword = { name: string; createdAt: string; privileged: boolean; scopes?: string; characters?: string[] }
 
-type Access = 'full' | 'post' | 'read' | 'custom' | 'characters'
+type Access = 'full' | 'post' | 'read' | 'app' | 'custom' | 'characters'
 
 /** A character password's scopes: its collections (and uploads), or none (anything an app password may). */
 function characterScopes(collections: string): string | undefined {
@@ -253,12 +254,28 @@ function AppPasswords() {
   const characters = chars.data?.accounts ?? []
   const [picked, setPicked] = useState<string[]>([])
   const [collections, setCollections] = useState('')
+  const directory = useLoad(serverAppDirectory, []).data
+  const [fromApp, setFromApp] = useState<AppScopes>()
+  const pickApp = (a?: AppScopes) => {
+    setFromApp(a)
+    if (!a) return
+    if (!name.trim()) setName((a.name ?? new URL(a.clientId).hostname).slice(0, 64))
+    setPrivileged(wantsChat(a.scopes))
+  }
   const [created, setCreated] = useState<{ name: string; password: string }>()
   const [revoking, setRevoking] = useState<string>()
   const create = useAction(async () => {
     const scopes =
-      access === 'post' ? POST_ONLY_SCOPES : access === 'read' && appviewAud ? readOnlyScopes(appviewAud) : access === 'custom' ? custom.trim() : undefined
-    const dms = privileged && (access === 'full' || access === 'custom')
+      access === 'post'
+        ? POST_ONLY_SCOPES
+        : access === 'read' && appviewAud
+          ? readOnlyScopes(appviewAud)
+          : access === 'app'
+            ? fromApp?.scopes
+            : access === 'custom'
+              ? custom.trim()
+              : undefined
+    const dms = privileged && (access === 'full' || access === 'app' || access === 'custom')
     const body =
       access === 'characters'
         ? { name: name.trim(), characters: picked, ...(characterScopes(collections) ? { scopes: characterScopes(collections) } : {}) }
@@ -271,6 +288,7 @@ function AppPasswords() {
     setPrivileged(false)
     setPicked([])
     setCollections('')
+    setFromApp(undefined)
     list.reload()
   })
   const choice = (value: Access, title: string, desc: string) => (
@@ -366,6 +384,12 @@ function AppPasswords() {
               'Read only',
               "Read your timeline, profiles and notifications. It can't post, like, follow, upload or change your profile. It can still change app settings kept with Bluesky, such as mutes, saved feeds and which notifications you've seen."
             )}
+          {directory &&
+            choice(
+              'app',
+              'Only what the app asks for',
+              `Find the app on ${directory}: the password gets the permissions the app asks for when it signs in with OAuth, and nothing else.`
+            )}
           {choice('custom', 'Custom', 'Pick exactly what it may do, written as OAuth permissions. For developers.')}
           {runsCharacters &&
             characters.length > 0 &&
@@ -408,6 +432,28 @@ function AppPasswords() {
             </Field>
           </>
         )}
+        {access === 'app' && directory && <AppScopePicker directory={directory} picked={fromApp} onPick={pickApp} />}
+        {access === 'app' && fromApp?.scopes && (
+          <Field label="Permissions">
+            <div className="row" style={{ gap: 4 }}>
+              {fromApp.scopes.split(' ').map((sc) => (
+                <span key={sc} className="pill mono">
+                  {sc}
+                </span>
+              ))}
+              <button
+                type="button"
+                className="btn sm"
+                onClick={() => {
+                  setCustom(fromApp.scopes)
+                  setAccess('custom')
+                }}
+              >
+                Edit as Custom
+              </button>
+            </div>
+          </Field>
+        )}
         {access === 'custom' && (
           <Field
             label="Permissions"
@@ -421,14 +467,14 @@ function AppPasswords() {
             <textarea className="mono" value={custom} onChange={(e) => setCustom(e.target.value)} rows={3} required maxLength={2048} />
           </Field>
         )}
-        {(access === 'full' || access === 'custom') && (
+        {(access === 'full' || access === 'custom' || (access === 'app' && fromApp)) && (
           <label className="check">
             <input type="checkbox" checked={privileged} onChange={(e) => setPrivileged(e.target.checked)} />
             <span>Allow access to direct messages</span>
           </label>
         )}
         <div className="row end">
-          <button className="btn primary" disabled={create.busy || (access === 'characters' && picked.length === 0)}>
+          <button className="btn primary" disabled={create.busy || (access === 'characters' && picked.length === 0) || (access === 'app' && !fromApp?.scopes)}>
             {create.busy && <Spinner />}
             Create password
           </button>
