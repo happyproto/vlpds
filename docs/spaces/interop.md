@@ -125,9 +125,9 @@ writers out. Where this alpha was loose and vlpds follows the reference:
 
 | | Reference PDS | vlpds |
 |---|---|---|
-| Auth | a full password session can read and write the account's own space records; app passwords get "Bad token scope" | OAuth only (final). Password sessions get no space reads, writes or delegation tokens (403), app passwords get "Bad token scope" as there, `getServiceAuth` tokens for space methods go only to OAuth apps whose `space:` grant covers the action (the reference checks only `rpc:`), and `importRepo` is OAuth too |
+| Auth | a full password session can read and write the account's own space records; app passwords get "Bad token scope" | a `space:` grant only (final): an OAuth token's or a scoped app password's. Password sessions get no space reads, writes or delegation tokens (403), unscoped app passwords get "Bad token scope" as there, `getServiceAuth` tokens for space methods go only to OAuth apps and scoped app passwords whose `space:` grant covers the action (the reference checks only `rpc:`), and `importRepo` takes a `space:` grant too |
 | Admin token on space reads | accepted on the space read methods, a taken-down repo's included | not accepted. Operators read through the audited `vlpds.admin` space methods ([Operating](operating.md)) |
-| Exports by a taken-down account | its `allowTakendown` password session may export its spaces | none: space data is OAuth-only, and OAuth signs no taken-down account in |
+| Exports by a taken-down account | its `allowTakendown` password session may export its spaces | none: space data takes a `space:` grant, OAuth signs no taken-down account in, and a scoped app password can't sign one in either |
 | Fan-out to syncers | each update goes out as it's sequenced, unordered | one lane per (space, registration), in spaceRev order, a writer's waiting update replaced by its newer one |
 | notifyRepoUpdate delivery | a retry row written only after a send fails, so an acked write's notify can be lost in a crash | the `sP` row is in the write's own log entry |
 | Delegation tokens and client attestations | any lifetime (it mints 60 s) | refused past 300 s, since their `jti`s are held until `exp` |

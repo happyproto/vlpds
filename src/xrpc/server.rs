@@ -2434,8 +2434,13 @@ const MAX_APP_PASSWORD_SCOPES_LEN: usize = 2048;
 /// `scopes` normalized to single spaces, None if blank. `include:` is
 /// refused: a permission set resolves over the network when an OAuth grant
 /// is made, and an app password has no such step, so its grant would change
-/// under it whenever the set's lexicon does.
-pub(super) fn app_password_scopes(scopes: Option<&str>) -> XResult<Option<String>> {
+/// under it whenever the set's lexicon does. `space:` scopes only with
+/// `--spaces`, and only concrete ones, for the same reason: an OAuth grant
+/// makes `authority=self` the account and gives a bare grant its type's
+/// declared collections when it is made, so here the authority is a DID or
+/// `*` and a grant that writes lists its collections.
+pub(super) fn app_password_scopes(app: &App, scopes: Option<&str>) -> XResult<Option<String>> {
+    use crate::oauth::scopes::Permission;
     let Some(raw) = scopes else { return Ok(None) };
     let mut out: Vec<&str> = Vec::new();
     for s in raw.split_whitespace() {
@@ -2444,7 +2449,22 @@ pub(super) fn app_password_scopes(scopes: Option<&str>) -> XResult<Option<String
                 "Permission sets (include:) can't be used in app password scopes: {s}"
             )));
         }
-        if !crate::oauth::scopes::is_atproto_oauth_scope(s) {
+        let space = match Permission::parse(s) {
+            Some(Permission::Space(p)) if app.config.spaces => Some(p),
+            _ => None,
+        };
+        if let Some(p) = space {
+            if p.authority == "self" {
+                return Err(invalid_request(format!(
+                    "space: scopes in app password scopes name their authority (a DID, or *): {s}"
+                )));
+            }
+            if p.writes() && p.collection.is_none() {
+                return Err(invalid_request(format!(
+                    "space: scopes in app password scopes that write list their collections: {s}"
+                )));
+            }
+        } else if !crate::oauth::scopes::is_atproto_oauth_scope(s) {
             return Err(invalid_request(format!("Invalid scope: {s}")));
         }
         if !out.contains(&s) {
@@ -2474,7 +2494,7 @@ async fn create_app_password(
         return Err(invalid_request("Invalid app password name"));
     }
     let privileged = inp.privileged.unwrap_or(false);
-    let scopes = app_password_scopes(inp.scopes.as_deref())?;
+    let scopes = app_password_scopes(&app, inp.scopes.as_deref())?;
     let characters = match &inp.characters {
         Some(c) => Some(super::controlled::check_characters(&app, &acct, c, privileged).await?),
         None => None,
@@ -3631,18 +3651,20 @@ async fn get_service_auth(State(app): AppState, Auth(creds): Auth, Query(q): Que
             )));
         }
     }
-    // A space-method token carries authority (a notifyRepoUpdate as a writer, a
-    // revocation as an authority) to another host: OAuth apps get one only
-    // with a space: grant covering it, never from transition:generic or rpc:
-    // alone, and other credentials never (space data is OAuth-only).
+    // A space-method token carries authority (a notifyRepoUpdate as a writer,
+    // a revocation as an authority) to another host: OAuth apps and scoped
+    // app passwords get one only with a space: grant covering it, never from
+    // transition:generic or rpc: alone, and other credentials never (space
+    // data takes a space: grant).
     if let Some(l) = lxm.filter(|l| crate::space::is_space_nsid(l)) {
         let ok = match &creds {
             Credentials::OAuth { scopes, .. } => scopes.allows_space_service_auth(l, &did),
+            Credentials::AppPassword { scopes: Some(s), .. } => s.allows_space_service_auth(l, &did),
             _ => false,
         };
         if !ok {
             return Err(invalid_request(format!(
-                "insufficient access to request a service auth token for the following method: {l} (needs an OAuth space: grant covering it)"
+                "insufficient access to request a service auth token for the following method: {l} (needs a space: grant covering it)"
             )));
         }
     }

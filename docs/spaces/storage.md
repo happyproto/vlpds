@@ -109,12 +109,13 @@ it, and isn't built.
 ## Moving a repo in
 
 `com.atproto.space.importRepo` takes the STAR archive that `space.getRepo` serves on the old host.
-The space comes from the archive's metadata, so the call has no query parameter. It's an OAuth call
-like any space write, so an account moving in imports once it's active here (OAuth signs no
-deactivated account in), and its grant must give full access to the space: `read`, and `create`,
-`update` and `delete` on every collection (`collection=*`), since an import replaces the account's
-whole repo there. The archive is the account's own data, uploaded with its own grant, so the import
-checks no signature, MAC or PLC history. It checks that the metadata names the
+The space comes from the archive's metadata, so the call has no query parameter. It takes a
+`space:` grant like any space write (an OAuth session's, or a scoped app password's), so an account
+moving in imports once it's active here (`/migrate` signs in with OAuth, which signs no deactivated
+account in), and the grant must give full access to the space: `read`, and `create`, `update` and
+`delete` on every collection (`collection=*`), since an import replaces the account's whole repo
+there. The archive is the account's own data, uploaded with its own grant, so the import checks no
+signature, MAC or PLC history. It checks that the metadata names the
 authenticated account and that the records fold to the commit's `data`.
 
 The records stream in as the body arrives. Each must be canonical DRISL, and they must come in
@@ -164,6 +165,9 @@ What the import refuses:
 - The blobs the imported records name don't come with the archive. `repo.listMissingBlobs` lists
   them next to the public repo's, with a space record URI for each, so the blob step of a move
   copies them the same way.
+
+It takes a `space:` grant that may create records in the space: an OAuth session's, or a scoped app
+password's. Password sessions and unscoped app passwords can't import.
 
 `com.atproto.space.exportSpaceMeta` and `importSpaceMeta` carry the space itself: its policy,
 member list and writer set, as a STAR archive of type `atproto-space-meta`. A space's authority

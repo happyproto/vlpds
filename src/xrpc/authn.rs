@@ -218,54 +218,62 @@ impl Credentials {
         }
     }
 
-    /// Space data is OAuth-only: an app password, scoped or not, a session
-    /// and every other credential get none (a vlpds divergence: the
-    /// reference lets legacy auth read and write space records).
+    /// Space data takes a `space:` grant: an OAuth token's, or a scoped app
+    /// password's (`space:` scopes it was given with `--spaces`). A password
+    /// session, an unscoped app password and every other credential get
+    /// none (a vlpds divergence: the reference lets legacy auth read and
+    /// write space records).
     pub fn allows_space(&self, t: &SpaceTarget, access: SpaceAccess) -> bool {
         match self {
             Credentials::OAuth { scopes, .. } => scopes.allows_space(t, access),
+            Credentials::AppPassword { scopes: Some(s), .. } => s.allows_space(t, access),
             _ => false,
         }
     }
 
     /// Before importRepo knows which space it writes (ahead of its
-    /// archive's metadata): OAuth, the only way into space data, with a
-    /// grant that writes every collection of some space, so no other grant
-    /// gets its body read.
+    /// archive's metadata): a `space:` grant (an OAuth token's or a scoped
+    /// app password's) that writes every collection of some space, so no
+    /// other grant gets its body read.
     pub fn need_any_space_import(&self) -> XResult<()> {
+        const NEEDED: &str = "space:*?authority=*&collection=*";
         match self {
             Credentials::OAuth { scopes, .. } if scopes.imports_in_some_space() => Ok(()),
-            Credentials::OAuth { .. } => Err(scope_refused("oauth", "space:*?authority=*&collection=*")),
+            Credentials::AppPassword { scopes: Some(s), .. } if s.imports_in_some_space() => Ok(()),
+            Credentials::OAuth { .. } => Err(scope_refused("oauth", NEEDED)),
+            Credentials::AppPassword { scopes: Some(_), .. } => Err(scope_refused("app_password", NEEDED)),
             _ => self.refuse_space(),
         }
     }
 
     /// Likewise for importSpaceMeta: a grant that creates some space.
     pub fn need_any_space_create(&self) -> XResult<()> {
+        const NEEDED: &str = "space:*?authority=self&action=read_self&manage=create";
         match self {
             Credentials::OAuth { scopes, .. } if scopes.manages_in_some_space("create") => Ok(()),
-            Credentials::OAuth { .. } => {
-                Err(scope_refused("oauth", "space:*?authority=self&action=read_self&manage=create"))
-            }
+            Credentials::AppPassword { scopes: Some(s), .. } if s.manages_in_some_space("create") => Ok(()),
+            Credentials::OAuth { .. } => Err(scope_refused("oauth", NEEDED)),
+            Credentials::AppPassword { scopes: Some(_), .. } => Err(scope_refused("app_password", NEEDED)),
             _ => self.refuse_space(),
         }
     }
 
     pub fn need_space(&self, t: &SpaceTarget, access: SpaceAccess) -> XResult<()> {
+        let needed = || crate::oauth::scopes::SpacePermission::needed_for(t, access);
         match self {
             _ if self.allows_space(t, access) => Ok(()),
-            Credentials::OAuth { .. } => {
-                Err(scope_refused("oauth", &crate::oauth::scopes::SpacePermission::needed_for(t, access)))
-            }
+            Credentials::OAuth { .. } => Err(scope_refused("oauth", &needed())),
+            Credentials::AppPassword { scopes: Some(_), .. } => Err(scope_refused("app_password", &needed())),
             _ => self.refuse_space(),
         }
     }
 
     /// The reference's space routes take only a full session or OAuth
-    /// (`ACCESS_FULL`), so an app password is the token-scope refusal there.
+    /// (`ACCESS_FULL`), so an app password without scopes is the token-scope
+    /// refusal there.
     fn refuse_space(&self) -> XResult<()> {
         match self {
-            Credentials::AppPassword { .. } => Err(XrpcError::bad("InvalidToken", "Bad token scope")),
+            Credentials::AppPassword { scopes: None, .. } => Err(XrpcError::bad("InvalidToken", "Bad token scope")),
             _ => self.require(false),
         }
     }

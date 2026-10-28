@@ -195,9 +195,9 @@ account page. Details: [Keys and security](keys-security.md#plc-rotation-key-and
 
 ## Spaces
 
-When both servers run Spaces, the switch-over copies the account's space repos too. Space data is
-OAuth-only on vlpds (password sessions and app passwords never touch it), so this step signs in
-again on each side with OAuth. It runs after `activateAccount` here and before `deactivateAccount`
+When both servers run Spaces, the switch-over copies the account's space repos too. Space data
+takes a `space:` grant on vlpds (password sessions and unscoped app passwords never touch it), so
+this step signs in again on each side with OAuth. It runs after `activateAccount` here and before `deactivateAccount`
 there, because `com.atproto.space.importRepo` needs the account live here and the old server has to serve
 the repos while the account is still active there.
 

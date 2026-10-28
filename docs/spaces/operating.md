@@ -67,9 +67,10 @@ guard this. Spaces shipped inside level 1 (vlpds hadn't been released), so no cl
 
 A few rules decide what your users and their apps can do:
 
-- Space data is OAuth only. An app needs a `space:` scope, and app passwords and password sessions
-  get no space reads, writes or delegation tokens. `getServiceAuth` mints a token for a space
-  method only to an OAuth app whose `space:` grant covers it ([Reading a space](reading.md#oauth-only)).
+- Space data takes a `space:` grant. An OAuth app needs a `space:` scope, a scoped app password
+  `space:` scopes of its own, and unscoped app passwords and password sessions get no space reads,
+  writes or delegation tokens. `getServiceAuth` mints a token for a space method only to an OAuth
+  app or scoped app password whose `space:` grant covers it ([Reading a space](reading.md#only-with-a-space-grant)).
 - That includes `space.importRepo`, so an account moving in imports its space repos after it's
   activated here, with OAuth. Syncers see none of its space data for that short gap
   ([Moving a repo in](storage.md#moving-a-repo-in)).

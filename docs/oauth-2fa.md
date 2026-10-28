@@ -91,7 +91,9 @@ scoped password too.
 
 The scopes go into every access token as an `appPassScope` claim and are kept with the session, so a
 refresh keeps them. A password's scopes never change after it's created. To change them, revoke it and
-make a new one. `include:` permission sets aren't accepted, since they're resolved over the network
+make a new one. With `--spaces`, `space:` scopes are accepted too, and they are the only way an app
+password reaches space data (an unscoped one gets none). They must be concrete: an authority DID or
+`*`, not `self`, and collections listed on a grant that writes. `include:` permission sets aren't accepted, since they're resolved over the network
 when an OAuth grant is made and an app password has no such step. "Read only" isn't strictly read
 only. The AppView's `rpc:*` also covers its few writes (mutes, saved feeds, marking notifications seen),
 because the scope syntax can't tell a query from a procedure.
@@ -508,7 +510,7 @@ passkeys" covers `PasskeyRequired`.
 Users manage their account at `/account` on this server. The page signs in with `createSession`, so
 the second factor applies there too, unless the browser is trusted. It also signs in with a passkey,
 through its own two calls ([Signing in with a passkey](#signing-in-with-a-passkey)). The Spaces
-tab is the one exception. Space data is OAuth-only, so that tab signs in again with OAuth and keeps
+tab is the one exception. Space data takes a `space:` grant, which a password session never has, so that tab signs in again with OAuth and keeps
 the session only while it's open.
 
 ## Auth state under concurrency

@@ -458,7 +458,7 @@ async fn create_controlled_session(
             (did, None)
         }
         Caller::Remote(did) => {
-            let scopes = super::server::app_password_scopes(inp.scopes.as_deref())?;
+            let scopes = super::server::app_password_scopes(&app, inp.scopes.as_deref())?;
             let ap = super::server::AppPassRef { name: "controller".into(), privileged: false, scopes };
             (did.clone(), Some(ap))
         }

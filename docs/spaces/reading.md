@@ -81,23 +81,29 @@ and with `publishMembers` a `com.atproto.memberspace.member` record per member, 
 config they mirror, and readers sync them like any record. Only the space host writes them: a direct
 write of either collection in any repo gets 400.
 
-## OAuth only
+## Only with a space: grant
 
 | Session | Space reads and writes | `getDelegationToken` |
 |---|---|---|
 | OAuth with a matching `space:` scope | yes | only with `action=read` on the whole space |
-| App password, scoped or not | 400 InvalidToken "Bad token scope" | the same |
+| Scoped app password with a matching `space:` scope | yes | only with `action=read` on the whole space |
+| App password without scopes | 400 InvalidToken "Bad token scope" | the same |
 | Password session (`createSession`) | 403 InsufficientScope | the same |
 
-Space data is OAuth-only on vlpds. The reference refuses app passwords as well, with the same error,
-but lets a full password session read and write the account's own space records, so refusing those
-is a deliberate divergence ([Interop](interop.md#where-vlpds-differs)). `getServiceAuth` follows the same rule for a
-`com.atproto.space.*` or policy method (`com.atproto.memberspace.*`, `managedspace.*`), with `--spaces` on or off: an app
-password or password session never gets a token for one, and an OAuth app needs a `space:` grant
-that covers it. `transition:generic` or `rpc:` alone isn't enough. A `notifyCredentialsRevoked`
+Space data takes a `space:` grant on vlpds: an OAuth token's, or a scoped app password's (with
+`--spaces`, `createAppPassword`'s `scopes` may hold `space:` scopes; [scoped app
+passwords](../oauth-2fa.md)). The reference refuses app passwords, with the same error as an
+unscoped one gets here, but lets a full password session read and write the account's own space
+records, so refusing those, and taking a scoped app password's `space:` scopes, are deliberate
+divergences ([Interop](interop.md#where-vlpds-differs)). An app password's `space:` scopes are
+concrete, since it has no consent step to resolve them: the authority is a DID or `*` (not `self`),
+and a grant that writes lists its collections. `getServiceAuth` follows the same rule for a
+`com.atproto.space.*` or policy method (`com.atproto.memberspace.*`, `managedspace.*`), with `--spaces` on or off: a password
+session or unscoped app password never gets a token for one, and an OAuth app or scoped app
+password needs a `space:` grant that covers it. `transition:generic` or `rpc:` alone isn't enough. A `notifyCredentialsRevoked`
 token (an authority's app revoking at member hosts) needs `manage` or the account's own spaces, a
 `notifyRepoUpdate` token a write action, and any other space method some `space:` grant. Otherwise an
-app could fake the account's writes to an authority or revoke credentials in spaces it runs. `com.atproto.space.importRepo` is OAuth
+app could fake the account's writes to an authority or revoke credentials in spaces it runs. `com.atproto.space.importRepo` takes a `space:` grant
 too, with full access to the space (`collection=*` and every action), so an account moving in imports after it's activated ([Moving a repo in](storage.md#moving-a-repo-in)). The consent screen names a space type by its
 declaration, an authority by its handle when the handle resolves back to it (else the DID), and
 says which actions a grant allows. It warns on a `space:*?authority=*` grant that reads what members
