@@ -5,6 +5,7 @@ mod account_stats;
 mod admin;
 pub mod admin_audit;
 mod admin_tools;
+mod app_directory;
 mod appview_override;
 pub mod authn;
 mod blob_quota;
@@ -14,7 +15,6 @@ pub mod changes;
 mod console;
 mod console_accounts;
 mod console_storage;
-mod app_directory;
 mod controlled;
 pub mod crawlers;
 mod ctl_load;
@@ -32,6 +32,7 @@ pub mod key_rotation;
 pub mod mfa;
 pub mod moderation;
 pub mod oauth;
+mod owner_signin;
 pub mod passkeys;
 mod pending_signup;
 #[doc(hidden)]
@@ -325,6 +326,7 @@ pub fn router(app: Arc<App>) -> Router {
         .merge(proxy::routes())
         .merge(oauth::routes())
         .merge(federated::routes())
+        .merge(owner_signin::routes())
         .merge(internal::routes())
         .merge(space_ops::internal_routes())
         .merge(match app.config.spaces {
