@@ -4,11 +4,10 @@ import { Confirm, CopyText, Empty, ErrorNotice, Field, Loading, Notice, PageHead
 import { fmtTime } from '../../lib/format'
 import { useAction, useLoad, useSession } from '../../lib/hooks'
 import { Link } from '../../lib/router'
-import { acall, call, setSession } from '../../lib/xrpc'
+import { acall, call, selfCaller, setSession, type Caller } from '../../lib/xrpc'
 import { RecoveryKeys } from './RecoveryKeys'
 import { SignInMethods } from './SignInMethods'
 import { SignInSecurity } from './SignIns'
-import { listCharacters, serverRunsCharacters, type Character } from './Characters'
 import { Passkeys, RecoveryCodes, SavedCodes } from './Passkeys'
 import { AppScopePicker, serverAppDirectory, wantsChat, type AppScopes } from './AppScopePicker'
 
@@ -173,15 +172,9 @@ function Totp({ onChange }: { onChange: () => void }) {
 
 // ---------------------------------------------------------------- app passwords
 
-type AppPassword = { name: string; createdAt: string; privileged: boolean; scopes?: string; characters?: string[] }
+type AppPassword = { name: string; createdAt: string; privileged: boolean; scopes?: string }
 
-type Access = 'full' | 'post' | 'read' | 'app' | 'custom' | 'characters'
-
-/** A character password's scopes: its collections (and uploads), or none (anything an app password may). */
-function characterScopes(collections: string): string | undefined {
-  const cs = collections.split(/[\s,]+/).filter(Boolean)
-  return cs.length ? ['atproto', ...cs.map((c) => `repo:${c}`), 'blob:*/*'].join(' ') : undefined
-}
+type Access = 'full' | 'post' | 'read' | 'app' | 'custom'
 
 const POST_ONLY_SCOPES =
   'atproto repo?collection=app.bsky.feed.like&collection=app.bsky.feed.post&collection=app.bsky.feed.repost&collection=app.bsky.graph.follow&action=create&action=delete blob:*/*'
@@ -197,30 +190,7 @@ function accessOf(p: AppPassword, appviewAud?: string): Access {
   return 'custom'
 }
 
-function AccessSummary({ p, appviewAud, characters }: { p: AppPassword; appviewAud?: string; characters: Character[] }) {
-  if (p.characters) {
-    const who = p.characters.includes('*')
-      ? ['All your characters']
-      : p.characters.map((d) => `@${characters.find((c) => c.did === d)?.handle ?? d}`)
-    return (
-      <div className="row" style={{ gap: 4 }}>
-        <span className="pill amber">Characters only</span>
-        {who.map((w) => (
-          <span key={w} className="pill">
-            {w}
-          </span>
-        ))}
-        {p.scopes
-          ?.split(' ')
-          .filter((sc) => sc.startsWith('repo:'))
-          .map((sc) => (
-            <span key={sc} className="pill mono">
-              {sc.slice(5)}
-            </span>
-          ))}
-      </div>
-    )
-  }
+function AccessSummary({ p, appviewAud }: { p: AppPassword; appviewAud?: string }) {
   switch (accessOf(p, appviewAud)) {
     case 'full':
       return p.privileged ? <span className="pill amber">Full access, includes DMs</span> : <span className="pill">Full access</span>
@@ -242,18 +212,17 @@ function AccessSummary({ p, appviewAud, characters }: { p: AppPassword; appviewA
   }
 }
 
-function AppPasswords() {
-  const list = useLoad<{ passwords: AppPassword[]; appviewAud?: string }>(() => acall('com.atproto.server.listAppPasswords'), [])
+/**
+ * The app passwords of the signed-in account, or (`caller`) of another account through a session of
+ * it, such as a character its controller acts as.
+ */
+export function AppPasswords({ caller = selfCaller, desc }: { caller?: Caller; desc?: string }) {
+  const list = useLoad<{ passwords: AppPassword[]; appviewAud?: string }>(() => caller.call('com.atproto.server.listAppPasswords'), [caller])
   const appviewAud = list.data?.appviewAud
   const [name, setName] = useState('')
   const [access, setAccess] = useState<Access>('full')
   const [custom, setCustom] = useState('')
   const [privileged, setPrivileged] = useState(false)
-  const runsCharacters = useLoad(serverRunsCharacters, []).data
-  const chars = useLoad(() => (runsCharacters ? listCharacters() : Promise.resolve({ accounts: [], limit: 0 })), [runsCharacters])
-  const characters = chars.data?.accounts ?? []
-  const [picked, setPicked] = useState<string[]>([])
-  const [collections, setCollections] = useState('')
   const directory = useLoad(serverAppDirectory, []).data
   const [fromApp, setFromApp] = useState<AppScopes>()
   const pickApp = (a?: AppScopes) => {
@@ -276,18 +245,13 @@ function AppPasswords() {
               ? custom.trim()
               : undefined
     const dms = privileged && (access === 'full' || access === 'app' || access === 'custom')
-    const body =
-      access === 'characters'
-        ? { name: name.trim(), characters: picked, ...(characterScopes(collections) ? { scopes: characterScopes(collections) } : {}) }
-        : { name: name.trim(), privileged: dms, ...(scopes ? { scopes } : {}) }
-    const r = await acall('com.atproto.server.createAppPassword', { body })
+    const body = { name: name.trim(), privileged: dms, ...(scopes ? { scopes } : {}) }
+    const r = await caller.call('com.atproto.server.createAppPassword', { body })
     setCreated(r)
     setName('')
     setAccess('full')
     setCustom('')
     setPrivileged(false)
-    setPicked([])
-    setCollections('')
     setFromApp(undefined)
     list.reload()
   })
@@ -301,13 +265,17 @@ function AppPasswords() {
     </label>
   )
   const revoke = useAction(async (n: string) => {
-    await acall('com.atproto.server.revokeAppPassword', { body: { name: n } })
+    await caller.call('com.atproto.server.revokeAppPassword', { body: { name: n } })
     setRevoking(undefined)
     list.reload()
   })
   const pws = list.data?.passwords ?? []
   return (
-    <Panel title="App passwords" desc="Separate passwords for apps that don't support OAuth. They can't change your password, email or two-factor settings." id="app-passwords">
+    <Panel
+      title="App passwords"
+      desc={desc ?? "Separate passwords for apps that don't support OAuth. They can't change your password, email or two-factor settings."}
+      id="app-passwords"
+    >
       {created && (
         <Notice kind="ok">
           <p>
@@ -345,7 +313,7 @@ function AppPasswords() {
                   </td>
                   <td className="nowrap">{fmtTime(p.createdAt)}</td>
                   <td>
-                    <AccessSummary p={p} appviewAud={appviewAud} characters={characters} />
+                    <AccessSummary p={p} appviewAud={appviewAud} />
                   </td>
                   <td className="num">
                     <button className="btn danger sm" onClick={() => setRevoking(p.name)}>
@@ -391,47 +359,7 @@ function AppPasswords() {
               `Find the app on ${directory}: the password gets the permissions the app asks for when it signs in with OAuth, and nothing else.`
             )}
           {choice('custom', 'Custom', 'Pick exactly what it may do, written as OAuth permissions. For developers.')}
-          {runsCharacters &&
-            characters.length > 0 &&
-            choice(
-              'characters',
-              'Characters only',
-              "A game's password: it signs in as the characters you pick, never as you, and can't change their handle, identity or sign-in."
-            )}
         </div>
-        {access === 'characters' && (
-          <>
-            <Field label="Characters" hint="Sign in with the character's handle and this password.">
-              <div className="stack" style={{ gap: 4 }}>
-                <label className="check">
-                  <input type="checkbox" checked={picked.includes('*')} onChange={(e) => setPicked(e.target.checked ? ['*'] : [])} />
-                  <span>All my characters, including ones I create later</span>
-                </label>
-                {!picked.includes('*') &&
-                  characters.map((c) => (
-                    <label key={c.did} className="check">
-                      <input
-                        type="checkbox"
-                        checked={picked.includes(c.did)}
-                        onChange={(e) => setPicked(e.target.checked ? [...picked, c.did] : picked.filter((d) => d !== c.did))}
-                      />
-                      <span>@{c.handle}</span>
-                    </label>
-                  ))}
-              </div>
-            </Field>
-            <Field
-              label="Collections"
-              hint={
-                <>
-                  Optional: the record types it may write, e.g. <span className="mono">actor.rpg.sprite actor.rpg.stats</span>, plus uploads. Empty: any.
-                </>
-              }
-            >
-              <input type="text" className="mono" value={collections} onChange={(e) => setCollections(e.target.value)} />
-            </Field>
-          </>
-        )}
         {access === 'app' && directory && <AppScopePicker directory={directory} picked={fromApp} onPick={pickApp} />}
         {access === 'app' && fromApp?.scopes && (
           <Field label="Permissions">
@@ -474,7 +402,7 @@ function AppPasswords() {
           </label>
         )}
         <div className="row end">
-          <button className="btn primary" disabled={create.busy || (access === 'characters' && picked.length === 0) || (access === 'app' && !fromApp?.scopes)}>
+          <button className="btn primary" disabled={create.busy || (access === 'app' && !fromApp?.scopes)}>
             {create.busy && <Spinner />}
             Create password
           </button>

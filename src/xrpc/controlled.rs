@@ -9,21 +9,17 @@
 //!                                    (checked against the account on read)
 //!   p/_controls:{ctrl}\0limit        the operator's override of
 //!                                    --controlled-accounts-per-controller
-//!   p/{ctrl}\0charhash/{hash}        a character password's hash -> name
-//!                                    (its `apppass/{name}` row has
-//!                                    `characters`)
 //!
-//! A controller acts as its accounts in one of three ways, each a session
-//! of the controlled account recording its controller (`RefreshState.
-//! controller`), refused at refresh once the controller is detached:
-//! - createSession with the account's handle or DID and one of the
-//!   controller's character passwords: an app-password session, held to
-//!   the password's scopes. This is what a game uses: any atproto client
-//!   can sign in that way.
-//! - createControlledSession with the controller's own full session: a full
-//!   session (the account app's Characters page).
-//! - createControlledSession with a service JWT from a controller on
-//!   another PDS: an app-password session, held to the scopes it asks for.
+//! A controlled account is otherwise a full account: it has app passwords
+//! of its own (made through a session of it), which is how a game signs it
+//! in with any atproto client. Its controller acts as it with
+//! vlpds.account.createControlledSession, a session of the controlled
+//! account recording the controller (`RefreshState.controller`), refused at
+//! refresh once the controller is detached:
+//! - with the controller's own full session: a full session (the account
+//!   app's Characters page);
+//! - with a service JWT from a controller on another PDS: an app-password
+//!   session, held to the scopes it asks for.
 
 use super::authn::{Auth, Credentials};
 use super::moderation::{audit, ClientIp, SubjectRef, Who};
@@ -34,14 +30,10 @@ use axum::http::request::Parts;
 
 /// Account.extra key.
 pub(super) const CONTROLLERS: &str = "controllers";
-/// A character password's hash row (beside `apphash/`, which it never is).
-pub(super) const CHAR_HASH: &str = "charhash/";
 const INDEX: &str = "c/";
 const LIMIT: &str = "limit";
 /// Controllers one account may have.
 const MAX_CONTROLLERS: usize = 8;
-/// `characters` one password may name.
-const MAX_CHARACTERS: usize = 100;
 
 pub fn routes() -> Router<Arc<App>> {
     Router::new()
@@ -195,130 +187,14 @@ async fn local_controller(app: &App, did: &str) -> XResult<Account> {
     Ok(a)
 }
 
-// --- character passwords ---
-
-/// createAppPassword's `characters`: `*` (every account this one controls)
-/// alone, or DIDs of accounts here that it controls.
-pub(super) async fn check_characters(
-    app: &App,
-    acct: &Account,
-    chars: &[String],
-    privileged: bool,
-) -> XResult<Vec<String>> {
-    enabled(app)?;
-    let bad = |m: &str| XrpcError::bad("InvalidRequest", m.to_string());
-    if privileged {
-        return Err(bad("A character password can't be privileged"));
-    }
-    if is_controlled(acct) {
-        return Err(bad("a controlled account can't control accounts"));
-    }
-    let mut out: Vec<String> = Vec::new();
-    for c in chars.iter().map(|c| c.trim()) {
-        if !out.iter().any(|o| o == c) {
-            out.push(c.to_string());
-        }
-    }
-    if out.is_empty() || out.len() > MAX_CHARACTERS {
-        return Err(bad("characters: name 1 to 100 accounts, or \"*\""));
-    }
-    if out.iter().any(|c| c == "*") {
-        return match out.len() {
-            1 => Ok(out),
-            _ => Err(bad("characters: \"*\" stands alone")),
-        };
-    }
-    for did in &out {
-        let a = match super::internal::account_anywhere(app, did).await {
-            Ok(a) => a,
-            Err(e) if e.error == "AccountNotFound" => return Err(bad(&format!("{did} is not an account here"))),
-            Err(e) => return Err(e),
-        };
-        if !controllers(&a).contains(&acct.did) {
-            return Err(bad(&format!("{did} is not controlled by this account")));
-        }
-    }
-    Ok(out)
-}
-
-fn names(characters: &J, did: &str) -> bool {
-    characters.as_array().is_some_and(|a| a.iter().any(|c| c.as_str() == Some("*") || c.as_str() == Some(did)))
-}
-
-/// (controller, app password) when `password` is a character password of
-/// one of `acct`'s controllers hosted here that names it.
-pub(super) async fn verify_character_password(
-    app: &App,
-    acct: &Account,
-    password: &str,
-) -> XResult<Option<(String, super::server::AppPassRef)>> {
-    if !app.config.controlled_accounts {
-        return Ok(None);
-    }
-    for c in controllers(acct) {
-        // hosted here and active
-        match super::server::account_if_exists(app, &c).await? {
-            Some(a) if a.status.is_none() => {}
-            _ => continue,
-        }
-        let h = super::server::app_password_hash(&c, password);
-        let Some(name) = app.get_private(&c, &format!("{CHAR_HASH}{h}")).await? else { continue };
-        let name = String::from_utf8_lossy(&name).to_string();
-        let Some(meta) = get_json::<J>(app, &c, &format!("apppass/{name}")).await? else { continue };
-        if !names(&meta["characters"], &acct.did) {
-            continue;
-        }
-        let ap =
-            super::server::AppPassRef { name, privileged: false, scopes: meta["scopes"].as_str().map(String::from) };
-        return Ok(Some((c, ap)));
-    }
-    Ok(None)
-}
-
-/// A refresh of `did`'s session that `controller` started: the flag is on,
-/// the controller is still attached and (a character password's session)
-/// the password is still there and still names the account.
-pub(super) async fn still_controls(
-    app: &App,
-    did: &str,
-    controller: &str,
-    app_password: Option<&str>,
-) -> XResult<bool> {
+/// A refresh of `did`'s session that `controller` started: the flag is on
+/// and the controller is still attached.
+pub(super) async fn still_controls(app: &App, did: &str, controller: &str) -> XResult<bool> {
     if !app.config.controlled_accounts {
         return Ok(false);
     }
     let a = super::internal::account_anywhere(app, did).await?;
-    if !controllers(&a).iter().any(|c| c == controller) {
-        return Ok(false);
-    }
-    match app_password {
-        Some(name) if super::server::account_if_exists(app, controller).await?.is_some() => {
-            let meta = get_json::<J>(app, controller, &format!("apppass/{name}")).await?;
-            Ok(meta.is_some_and(|m| names(&m["characters"], did)))
-        }
-        _ => Ok(true),
-    }
-}
-
-/// A revoked character password's sessions, on every account it named.
-pub(super) async fn revoke_character_password_sessions(
-    app: &App,
-    controller: &str,
-    name: &str,
-    characters: &J,
-) -> XResult<()> {
-    let Some(list) = characters.as_array() else { return Ok(()) };
-    let dids: Vec<String> = if list.iter().any(|c| c.as_str() == Some("*")) {
-        controlled_by(app, controller).await?.into_iter().map(|a| a.did).collect()
-    } else {
-        list.iter().filter_map(|c| c.as_str().map(String::from)).collect()
-    };
-    for did in dids {
-        if super::server::account_if_exists(app, &did).await?.is_some() {
-            super::server::revoke_controller_sessions(app, &did, controller, Some(name)).await?;
-        }
-    }
-    Ok(())
+    Ok(controllers(&a).iter().any(|c| c == controller))
 }
 
 // --- vlpds.account.* ---
@@ -553,7 +429,7 @@ async fn set_account_controllers(
     })
     .await?;
     for c in &removed {
-        super::server::revoke_controller_sessions(&app, &acct.did, c, None).await?;
+        super::server::revoke_controller_sessions(&app, &acct.did, c).await?;
         index_remove(&app, c, &acct.did).await?;
     }
     if inp.remove_password {

@@ -1040,10 +1040,9 @@ struct RefreshState {
     created_ip: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     ip: Option<String>,
-    /// A controlled account's session its controller started (a controller
-    /// app password, vlpds.account.createControlledSession): ended when the
-    /// controller is detached or the password revoked, and checked at
-    /// every refresh (`controlled::still_controls`).
+    /// A controlled account's session its controller started
+    /// (vlpds.account.createControlledSession): ended when the controller
+    /// is detached, and checked at every refresh (`controlled::still_controls`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     controller: Option<String>,
 }
@@ -1332,19 +1331,9 @@ async fn revoke_app_password_sessions(app: &App, did: &str, name: &str) -> XResu
     revoke_families(app, did, &fams).await
 }
 
-/// A controlled account's sessions its `controller` started: all of them,
-/// or (`app_password`) those of one of the controller's app passwords.
-pub(super) async fn revoke_controller_sessions(
-    app: &App,
-    did: &str,
-    controller: &str,
-    app_password: Option<&str>,
-) -> XResult<()> {
-    let gone = delete_sessions_where(app, did, |_, st| {
-        st.controller.as_deref() == Some(controller)
-            && app_password.is_none_or(|n| st.app_password.as_ref().is_some_and(|a| a.name == n))
-    })
-    .await?;
+/// A controlled account's sessions its `controller` started.
+pub(super) async fn revoke_controller_sessions(app: &App, did: &str, controller: &str) -> XResult<()> {
+    let gone = delete_sessions_where(app, did, |_, st| st.controller.as_deref() == Some(controller)).await?;
     let fams: Vec<String> = gone.into_iter().map(|st| st.family).collect();
     revoke_families(app, did, &fams).await
 }
@@ -2221,23 +2210,12 @@ async fn create_session_inner(
     crate::ratelimit::check(&[&crate::ratelimit::SIGN_IN_ACCOUNT], &acct.did, 1)?;
     let soft_deleted = is_takendown_account(&acct);
     let mut app_pass = None;
-    let mut controller = None;
     if !verify_password(&acct, &inp.password).await? {
         // takendown/suspended accounts cannot log in with an app password
         if soft_deleted {
             return Err(invalid());
         }
-        app_pass = Some(match verify_app_password(app, &acct.did, &inp.password).await? {
-            Some(a) => a,
-            // a controlled account: one of its controllers' character passwords
-            None => {
-                let (c, a) = super::controlled::verify_character_password(app, &acct, inp.password.trim())
-                    .await?
-                    .ok_or_else(invalid)?;
-                controller = Some(c);
-                a
-            }
-        });
+        app_pass = Some(verify_app_password(app, &acct.did, &inp.password).await?.ok_or_else(invalid)?);
         step.method = "app_password";
     }
     if soft_deleted && !inp.allow_takendown {
@@ -2286,7 +2264,7 @@ async fn create_session_inner(
     };
     let include_email = shows_email(app_pass.as_ref());
     let (access, refresh) =
-        create_session_tokens_for(app, &acct.did, app_pass, soft_deleted, Some(epoch.as_str()), None, ip, controller)
+        create_session_tokens_for(app, &acct.did, app_pass, soft_deleted, Some(epoch.as_str()), None, ip, None)
             .await?;
     let ua = super::signin::user_agent(headers);
     // a new browser gets its device cookie here, as on the OAuth pages
@@ -2376,8 +2354,7 @@ async fn rotate_refresh(
             return Err(expired_token("Token has been revoked"));
         }
         if let Some(c) = &st.controller {
-            let name = st.app_password.as_ref().map(|a| a.name.as_str());
-            if !super::controlled::still_controls(app, did, c, name).await? {
+            if !super::controlled::still_controls(app, did, c).await? {
                 return Err(expired_token("Token has been revoked"));
             }
         }
@@ -2426,11 +2403,6 @@ struct CreateAppPasswordIn {
     /// vlpds extension: OAuth scopes the password's sessions are held to.
     #[serde(default)]
     scopes: Option<String>,
-    /// vlpds extension (--controlled-accounts): a character password, which
-    /// signs in the accounts it names that this account controls (`*`: all
-    /// of them) and never this account itself.
-    #[serde(default)]
-    characters: Option<Vec<String>>,
 }
 
 /// Every access token of the password's sessions carries them.
@@ -2500,10 +2472,6 @@ async fn create_app_password(
     }
     let privileged = inp.privileged.unwrap_or(false);
     let scopes = app_password_scopes(&app, inp.scopes.as_deref())?;
-    let characters = match &inp.characters {
-        Some(c) => Some(super::controlled::check_characters(&app, &acct, c, privileged).await?),
-        None => None,
-    };
     let e = ext(&app);
     let _g = e.lock(&did).await;
     if app.get_private(&did, &format!("apppass/{name}")).await?.is_some() {
@@ -2519,19 +2487,9 @@ async fn create_app_password(
         meta["scopes"] = json!(s);
         out["scopes"] = json!(s);
     }
-    // A character password's hash row is under its own prefix, so it never
-    // signs in this account, here or on a build without controlled accounts.
-    let hash_row = match &characters {
-        Some(c) => {
-            meta["characters"] = json!(c);
-            out["characters"] = json!(c);
-            format!("{}{h}", super::controlled::CHAR_HASH)
-        }
-        None => format!("apphash/{h}"),
-    };
     let muts = vec![
         pmut(&did, &format!("apppass/{name}"), Some(to_json_bytes(&meta))),
-        pmut(&did, &hash_row, Some(name.as_bytes().to_vec())),
+        pmut(&did, &format!("apphash/{h}"), Some(name.as_bytes().to_vec())),
     ];
     app.put_private(&did, muts).await?;
     Ok(Json(out))
@@ -2547,9 +2505,6 @@ async fn list_app_passwords(State(app): AppState, Auth(creds): Auth) -> XResult<
             let mut p = json!({"name": m["name"], "createdAt": m["createdAt"], "privileged": m["privileged"].as_bool().unwrap_or(false)});
             if let Some(s) = m["scopes"].as_str() {
                 p["scopes"] = json!(s);
-            }
-            if m["characters"].is_array() {
-                p["characters"] = m["characters"].clone();
             }
             p
         })
@@ -2590,7 +2545,6 @@ pub(super) async fn remove_app_password(app: &App, did: &str, name: &str) -> XRe
             let mut muts = vec![pmut(did, &format!("apppass/{name}"), None)];
             if let Some(h) = meta["hash"].as_str() {
                 muts.push(pmut(did, &format!("apphash/{h}"), None));
-                muts.push(pmut(did, &format!("{}{h}", super::controlled::CHAR_HASH), None));
             }
             app.put_private(did, muts).await?;
             true
@@ -2598,9 +2552,6 @@ pub(super) async fn remove_app_password(app: &App, did: &str, name: &str) -> XRe
         None => false,
     };
     revoke_app_password_sessions(app, did, name).await?;
-    if let Some(m) = &meta {
-        super::controlled::revoke_character_password_sessions(app, did, name, &m["characters"]).await?;
-    }
     Ok(found)
 }
 

@@ -1,6 +1,6 @@
 //! Controlled accounts (`--controlled-accounts`, docs/controlled-accounts.md):
-//! accounts with controller DIDs instead of a password and an email, and the
-//! character passwords a controller signs them in with.
+//! accounts with controller DIDs instead of a password and an email, which
+//! games sign in with app passwords of the character's own.
 use crate::common::*;
 use std::sync::Arc;
 use vlatproto::crypto::Keypair;
@@ -29,19 +29,28 @@ async fn character(s: &TestServer, ctrl: &TestAccount, prefix: &str) -> (String,
     (j["did"].as_str().unwrap().into(), j["handle"].as_str().unwrap().into())
 }
 
-async fn app_password(s: &TestServer, ctrl: &TestAccount, name: &str, characters: J, scopes: Option<&str>) -> Resp {
+async fn app_password(s: &TestServer, auth: &Auth, name: &str, scopes: Option<&str>) -> Resp {
     let mut body = json!({"name": name});
-    if !characters.is_null() {
-        body["characters"] = characters;
-    }
     if let Some(sc) = scopes {
         body["scopes"] = json!(sc);
     }
-    s.xrpc.post("com.atproto.server.createAppPassword", &body, &ctrl.auth()).await
+    s.xrpc.post("com.atproto.server.createAppPassword", &body, auth).await
 }
 
-async fn password(s: &TestServer, ctrl: &TestAccount, name: &str, characters: J, scopes: Option<&str>) -> String {
-    app_password(s, ctrl, name, characters, scopes).await.ok()["password"].as_str().unwrap().into()
+async fn password(s: &TestServer, auth: &Auth, name: &str, scopes: Option<&str>) -> String {
+    app_password(s, auth, name, scopes).await.ok()["password"].as_str().unwrap().into()
+}
+
+/// The controller's full session of a character.
+async fn as_character(s: &TestServer, ctrl: &TestAccount, did: &str) -> Auth {
+    let body = json!({"account": did});
+    let j = s.xrpc.post("vlpds.account.createControlledSession", &body, &ctrl.auth()).await.ok();
+    Auth::Bearer(j["accessJwt"].as_str().unwrap().into())
+}
+
+/// An app password of the character's own, made through its controller.
+async fn game_password(s: &TestServer, ctrl: &TestAccount, did: &str, name: &str, scopes: Option<&str>) -> String {
+    password(s, &as_character(s, ctrl, did).await, name, scopes).await
 }
 
 /// (access, refresh)
@@ -69,7 +78,6 @@ async fn off_by_default() {
     let s = TestServer::spawn().await;
     let a = s.create_account("ctloff").await;
     create(&s, &a.auth(), "gob").await.err(501, "MethodNotImplemented");
-    app_password(&s, &a, "game", json!(["*"]), None).await.err(501, "MethodNotImplemented");
     let body = json!({"did": a.did, "controllers": ["did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"]});
     s.xrpc.post("vlpds.admin.setAccountControllers", &body, &Auth::Admin).await.err(501, "MethodNotImplemented");
 }
@@ -115,7 +123,7 @@ async fn a_controller_creates_accounts_up_to_its_limit() {
     assert_eq!(n, 3);
 
     // only the controller's full session creates them
-    let app_pw = password(&s, &ctrl, "plain", J::Null, None).await;
+    let app_pw = password(&s, &ctrl.auth(), "plain", None).await;
     let (ap, _) = login(&s, &ctrl.handle, &app_pw).await;
     create(&s, &ap, "elf").await.client_err();
     // and a controlled account can't control others
@@ -148,12 +156,12 @@ async fn a_controlled_account_has_no_password_and_no_email() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_character_password_signs_in_only_the_characters_it_names() {
+async fn a_characters_app_password_signs_in_only_that_character() {
     let s = server(10).await;
     let ctrl = s.create_account("ctl").await;
     let (g1, h1) = character(&s, &ctrl, "gob").await;
     let (g2, h2) = character(&s, &ctrl, "cow").await;
-    let pw = password(&s, &ctrl, "game", json!([g1]), None).await;
+    let pw = game_password(&s, &ctrl, &g1, "game", None).await;
 
     let (a1, _) = login(&s, &h1, &pw).await;
     let sess = s.get_session(&a1).await.ok();
@@ -169,25 +177,16 @@ async fn a_character_password_signs_in_only_the_characters_it_names() {
     // not another character's repo, nor the controller's own
     write(&s, &a1, &g2, "actor.rpg.stats").await.err_status(401);
     write(&s, &a1, &ctrl.did, "actor.rpg.stats").await.err_status(401);
-    // it signs in neither the unnamed character nor the controller itself
+    // it signs in neither another character nor the controller itself
     s.create_session(&h2, &pw).await.err_status(401);
     s.create_session(&ctrl.handle, &pw).await.err_status(401);
     s.create_session(&ctrl.did, &pw).await.err_status(401);
 
-    // `*`: every account the controller controls
-    let all = password(&s, &ctrl, "all", json!(["*"]), None).await;
-    let (a2, _) = login(&s, &g2, &all).await;
-    write(&s, &a2, &g2, "actor.rpg.stats").await.ok();
-    s.create_session(&ctrl.handle, &all).await.err_status(401);
-
-    // only accounts it controls, and never privileged
-    let stranger = s.create_account("stranger").await;
-    app_password(&s, &ctrl, "x", json!([stranger.did]), None).await.err(400, "InvalidRequest");
-    let body = json!({"name": "y", "characters": ["*"], "privileged": true});
-    s.xrpc.post("com.atproto.server.createAppPassword", &body, &ctrl.auth()).await.err(400, "InvalidRequest");
+    // it's the character's, listed there and not on the controller
+    let list = s.xrpc.get("com.atproto.server.listAppPasswords", &[], &as_character(&s, &ctrl, &g1).await).await.ok();
+    assert_eq!(list["passwords"][0]["name"], json!("game"));
     let list = s.xrpc.get("com.atproto.server.listAppPasswords", &[], &ctrl.auth()).await.ok();
-    let game = list["passwords"].as_array().unwrap().iter().find(|p| p["name"] == "game").unwrap().clone();
-    assert_eq!(game["characters"], json!([g1]));
+    assert_eq!(list["passwords"], json!([]));
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -201,7 +200,7 @@ async fn a_character_session_cant_change_the_account() {
     .await;
     let ctrl = s.create_account("ctl").await;
     let (g1, h1) = character(&s, &ctrl, "gob").await;
-    let pw = password(&s, &ctrl, "game", json!(["*"]), None).await;
+    let pw = game_password(&s, &ctrl, &g1, "game", None).await;
     let (a1, _) = login(&s, &h1, &pw).await;
     let refused = [
         ("com.atproto.server.createAppPassword", json!({"name": "more"})),
@@ -224,11 +223,11 @@ async fn a_character_session_cant_change_the_account() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_character_password_is_held_to_its_collections() {
+async fn a_characters_scoped_app_password_is_held_to_its_collections() {
     let s = server(10).await;
     let ctrl = s.create_account("ctl").await;
     let (g1, h1) = character(&s, &ctrl, "gob").await;
-    let pw = password(&s, &ctrl, "rpg", json!(["*"]), Some("repo:actor.rpg.sprite blob:image/*")).await;
+    let pw = game_password(&s, &ctrl, &g1, "rpg", Some("repo:actor.rpg.sprite blob:image/*")).await;
     let (a1, _) = login(&s, &h1, &pw).await;
     write(&s, &a1, &g1, "actor.rpg.sprite").await.ok();
     write(&s, &a1, &g1, "app.bsky.feed.post").await.err(403, "ScopeMissingError");
@@ -239,48 +238,45 @@ async fn a_character_password_is_held_to_its_collections() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn ordinary_app_passwords_are_unchanged() {
+async fn the_controllers_app_passwords_dont_sign_in_characters() {
     let s = server(10).await;
     let ctrl = s.create_account("ctl").await;
     let (_, h1) = character(&s, &ctrl, "gob").await;
-    let pw = password(&s, &ctrl, "phone", J::Null, None).await;
+    let pw = password(&s, &ctrl.auth(), "phone", None).await;
     // signs in the controller as before, and none of its characters
     let (a, _) = login(&s, &ctrl.handle, &pw).await;
     write(&s, &a, &ctrl.did, "app.bsky.feed.post").await.ok();
     s.create_session(&h1, &pw).await.err_status(401);
-    let list = s.xrpc.get("com.atproto.server.listAppPasswords", &[], &ctrl.auth()).await.ok();
-    assert!(list["passwords"][0].get("characters").is_none(), "{list}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn revoking_the_password_or_detaching_ends_character_sessions() {
+async fn revoking_a_password_or_detaching_the_controller_ends_sessions() {
     let s = server(10).await;
     let ctrl = s.create_account("ctl").await;
     let (g1, h1) = character(&s, &ctrl, "gob").await;
-    let (_, h2) = character(&s, &ctrl, "cow").await;
-    let pw = password(&s, &ctrl, "game", json!(["*"]), None).await;
+    let pw = game_password(&s, &ctrl, &g1, "game", None).await;
     let (a1, r1) = login(&s, &h1, &pw).await;
-    let (_, r2) = login(&s, &h2, &pw).await;
     let r1 = refresh(&s, &r1).await.ok();
     let r1 = Auth::Bearer(r1["refreshJwt"].as_str().unwrap().into());
 
-    s.xrpc.post("com.atproto.server.revokeAppPassword", &json!({"name": "game"}), &ctrl.auth()).await.ok();
+    // the controller revokes it as the character, like any app password
+    let g_auth = as_character(&s, &ctrl, &g1).await;
+    s.xrpc.post("com.atproto.server.revokeAppPassword", &json!({"name": "game"}), &g_auth).await.ok();
     refresh(&s, &r1).await.err_status(400);
-    refresh(&s, &r2).await.err_status(400);
     write(&s, &a1, &g1, "actor.rpg.stats").await.err_status(400);
     s.create_session(&h1, &pw).await.err_status(401);
 
-    // detaching the controller ends its sessions, and its passwords stop working
-    let pw = password(&s, &ctrl, "game2", json!(["*"]), None).await;
-    let (_, r1) = login(&s, &h1, &pw).await;
+    // detaching the controller ends the sessions it started; the
+    // character's own app passwords are its own and keep working
+    let pw = game_password(&s, &ctrl, &g1, "game2", None).await;
     let full = s.xrpc.post("vlpds.account.createControlledSession", &json!({"account": g1}), &ctrl.auth()).await.ok();
     let full_refresh = Auth::Bearer(full["refreshJwt"].as_str().unwrap().into());
     set_controllers(&s, &g1, json!([]), false).await;
-    refresh(&s, &r1).await.err_status(400);
     refresh(&s, &full_refresh).await.err_status(400);
-    s.create_session(&h1, &pw).await.err_status(401);
+    s.xrpc.post("vlpds.account.createControlledSession", &json!({"account": g1}), &ctrl.auth()).await.err(400, "InvalidRequest");
+    login(&s, &h1, &pw).await;
     let list = s.xrpc.get("vlpds.account.listControlledAccounts", &[], &ctrl.auth()).await.ok();
-    assert_eq!(list["accounts"].as_array().unwrap().len(), 1);
+    assert_eq!(list["accounts"].as_array().unwrap().len(), 0);
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
@@ -288,14 +284,16 @@ async fn the_operator_converts_an_existing_account() {
     let s = server(10).await;
     let ctrl = s.create_account("ctl").await;
     let npc = s.create_account("npc").await;
-    let pw = password(&s, &ctrl, "game", json!(["*"]), None).await;
-    s.create_session(&npc.handle, &pw).await.err_status(401);
+    // not its controller yet
+    let body = json!({"account": npc.did});
+    s.xrpc.post("vlpds.account.createControlledSession", &body, &ctrl.auth()).await.err(400, "InvalidRequest");
 
     let j = set_controllers(&s, &npc.did, json!([ctrl.did]), true).await;
     assert_eq!(j["controllers"], json!([ctrl.did]));
     // its password is gone, with its sessions
     s.create_session(&npc.handle, &npc.password).await.err_status(401);
     s.get_session(&npc.auth()).await.err_status(400);
+    let pw = game_password(&s, &ctrl, &npc.did, "game", None).await;
     let (a, _) = login(&s, &npc.handle, &pw).await;
     write(&s, &a, &npc.did, "actor.rpg.stats").await.ok();
     let list = s.xrpc.get("vlpds.account.listControlledAccounts", &[], &ctrl.auth()).await.ok();
@@ -316,7 +314,7 @@ async fn the_operator_converts_an_existing_account() {
     // detached: an ordinary account again (with no password until one is set)
     let j = set_controllers(&s, &npc.did, json!([]), false).await;
     assert_eq!(j["controllers"], json!([]));
-    s.create_session(&npc.handle, &pw).await.err_status(401);
+    s.xrpc.post("vlpds.account.createControlledSession", &body, &ctrl.auth()).await.err(400, "InvalidRequest");
     let log = s.xrpc.get("vlpds.admin.getAuditLog", &[("did", npc.did.as_str())], &Auth::Admin).await.ok();
     let n = log["entries"].as_array().unwrap().iter().filter(|e| e["action"] == "account.controllers").count();
     assert_eq!(n, 2);

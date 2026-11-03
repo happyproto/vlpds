@@ -397,7 +397,7 @@ export const setControllers = (a: Who, current: string[]) =>
     tone: 'err',
     title: `Set the controllers of @${a.handle}?`,
     items: [
-      'Controllers sign this account in with their character passwords and edit it from their Characters page; its mail goes to the first one hosted here.',
+      'Controllers act as this account and make its app passwords from their Characters page; its mail goes to the first one hosted here.',
       "A detached controller's sessions end. Leave the list empty to make it an ordinary account again.",
     ],
     fields: [

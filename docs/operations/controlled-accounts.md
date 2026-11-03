@@ -3,15 +3,15 @@ title: Controlled accounts
 section: Operations
 order: 117
 status: ready
-summary: "Accounts with controller DIDs instead of a password and an email, such as a game's characters: creating them, the character passwords games sign them in with, where their mail goes, and converting existing accounts."
+summary: "Accounts with controller DIDs instead of a password and an email, such as a game's characters: creating them, the app passwords games sign them in with, where their mail goes, and converting existing accounts."
 ---
 
 ```hero
 diagram:
-  caption: "A controller (an account here, or a DID on another PDS) creates and drives accounts that have no password or email of their own. A game signs a character in with the controller's character password: the session is the character's, so it can never write the controller's repo."
+  caption: "A controller (an account here, or a DID on another PDS) creates and drives accounts that have no password or email of their own. A game signs a character in with an app password of the character's own: the session is the character's, so it can never write the controller's repo."
   nodes:
     - { id: ctrl, label: Controller, sub: "chaos.soccer · full session", at: [0, 0], size: [10, 2.6], tone: accent }
-    - { id: game, label: Game, sub: "character password", at: [0, 6], size: [10, 2.6] }
+    - { id: game, label: Game, sub: "the character's app password", at: [0, 6], size: [10, 2.6] }
     - { id: pds, label: vlpds, sub: "--controlled-accounts", at: [16, 3], size: [10, 2.6], tone: accent }
     - { id: g1, label: goblin-rider, sub: "no password · no email", at: [32, 0], size: [11, 2.6], tone: amber }
     - { id: g2, label: cow, sub: "no password · no email", at: [32, 6], size: [11, 2.6], tone: amber }
@@ -23,7 +23,7 @@ diagram:
 facts:
   - { value: "off", label: by default, note: "--controlled-accounts (VLPDS_CONTROLLED_ACCOUNTS)", tone: amber }
   - { value: "50", label: accounts per controller, note: "--controlled-accounts-per-controller; per controller in the console", tone: blue }
-  - { value: "0", label: account changes by a game, note: "a character password writes records, never handles, identity or sign-in" }
+  - { value: "0", label: account changes by a game, note: "an app password writes records, never handles, identity or sign-in" }
   - { value: "1st", label: controller here gets the mail, note: "PLC codes, deletion codes, security notices", tone: violet }
 ```
 
@@ -58,42 +58,40 @@ audited as `controlled.limit`), or from the console's account page, next to the 
 
 `vlpds.account.listControlledAccounts` lists the caller's accounts and its limit.
 
-## Character passwords: how games act as characters
+## App passwords: how games act as characters
 
-A game uses an **app password**, so any atproto client library works unchanged. The controller
-creates one with the vlpds extension field `characters` on the standard method:
+A controlled account is otherwise a full account, and a game signs it in the way any app without
+OAuth signs any account in: with an **app password of the character's own**, so any atproto client
+library works unchanged. The controller makes it through a session of the character (the account
+app's character page, or `createControlledSession` below, then the standard method):
 
 ```json
-POST /xrpc/com.atproto.server.createAppPassword
-{ "name": "chaos.soccer server", "characters": ["*"], "scopes": "atproto repo:actor.rpg.sprite blob:*/*" }
+POST /xrpc/com.atproto.server.createAppPassword        (as the character)
+{ "name": "chaos.soccer server", "scopes": "atproto repo:actor.rpg.sprite blob:*/*" }
 ```
 
-- `characters` is `["*"]` (every account the controller controls, including ones created later) or
-  a list of their DIDs. A character password can't be privileged.
-- `scopes` (optional, the existing scoped app passwords) holds its sessions to OAuth scopes, e.g.
-  only some collections. Collections are exact NSIDs, as in OAuth: list each one.
+`scopes` (optional, the existing scoped app passwords) holds its sessions to OAuth scopes, e.g.
+only some collections. Collections are exact NSIDs, as in OAuth: list each one.
 
-The game signs a character in with `com.atproto.server.createSession`, identifier = **the
-character's** handle or DID, password = the character password. The session is the character's
-(its token's subject is the character's DID), an app-password session held to the password's
-scopes, and its record says which controller started it. So:
+The game signs in with `com.atproto.server.createSession`, identifier = the character's handle or
+DID, password = that app password. The session is an ordinary app-password session of the
+character, so:
 
 - it writes only that character's repo: the controller's own repo, and every other character's,
   answer `401` as any other account's would;
-- it gets an app password's limits on the character: no handle, email, password, PLC, deactivation
-  or deletion changes, no new app passwords, no controlled accounts or sessions of its own;
-- the password never signs in the controller itself, nor a character it doesn't name;
-- the controller's ordinary app passwords don't sign in characters: nothing about them changed.
+- it gets an app password's limits: no handle, email, password, PLC, deactivation or deletion
+  changes, no new app passwords, no controlled accounts or sessions of its own;
+- the controller's own app passwords don't sign in characters, and a character's don't sign in
+  the controller.
+
+A game that drives many characters keeps one app password per character. The controller lists and
+revokes them as the character, like any account's (`listAppPasswords`, `revokeAppPassword`).
+They're the character's: detaching a controller doesn't revoke them.
 
 Why a session of the character, rather than an "act as" header on the controller's session: every
 atproto client already knows how to sign in with an identifier and a password and then write to
 "its own" repo; a header would need custom client code, and every write and upload path would have
 to learn a second notion of who the caller is.
-
-A character password is revoked like any app password (`revokeAppPassword`, or the console); that
-ends its sessions on every character. Its hash is stored under its own prefix (`charhash/`, not
-`apphash/`), so neither this build nor one without controlled accounts ever accepts it as the
-controller's own password.
 
 ## The controller's own session
 
@@ -143,8 +141,7 @@ sessions, which is what an account migrated in with a stopgap password needs. Th
 held to the per-controller limit. The console's account page has **Set controllers…**.
 
 Detaching a controller ends the sessions it started on the account; every refresh of a
-controller-started session checks the controller is still attached (and, for a character
-password, that the password still exists and still names the account), and turning
+controller-started session checks the controller is still attached, and turning
 `--controlled-accounts` off stops them refreshing.
 
 ## Storage
@@ -153,7 +150,6 @@ password, that the password still exists and still names the account), and turni
 Account.extra.controllers      [did, …]            the source of truth
 p/_controls:{ctrl}\0c/{did}    the index of accounts here a controller controls
 p/_controls:{ctrl}\0limit      the operator's per-controller limit
-p/{ctrl}\0charhash/{hash}      a character password (its apppass/{name} row has `characters`)
 sess/… .controller             who started a controlled account's session
 ```
 
@@ -162,5 +158,5 @@ sess/… .controller             who started a controlled account's session
 - **Blob quota pooling.** A controlled account has its own blob quota (`--blob-quota-gb`), not a
   share of its controller's: pooling would need every upload to read and lock the usage of the
   controller and all its accounts, across shards.
-- Character passwords can't widen their reach beyond an app password's (no `account:` or
-  `identity:` grants for games); a controller does those with its own session.
+- A character's app passwords can't widen their reach beyond any app password's (no `account:`
+  or `identity:` grants for games); a controller does those with a full session of the character.

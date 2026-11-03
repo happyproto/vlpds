@@ -5,6 +5,7 @@ import { useAction, useLoad } from '../../lib/hooks'
 import { Link } from '../../lib/router'
 import { acall, call, sessionCaller } from '../../lib/xrpc'
 import { ProfileEditor } from './Profile'
+import { AppPasswords } from './Security'
 
 // Controlled accounts (--controlled-accounts): accounts this one controls, with no password
 // or email of their own, such as a game's characters.
@@ -50,7 +51,7 @@ export function Characters() {
     <>
       <PageHead
         title="Characters"
-        desc="Accounts you control, such as a game's characters. They have no password or email of their own: you edit them here, and games sign them in with a character password."
+        desc="Accounts you control, such as a game's characters. They have no password or email of their own: you edit them here, and games sign them in with an app password you make on the character."
       />
       <Panel title="Your characters" id="characters" flush={accounts.length > 0}>
         <ErrorNotice error={list.error} />
@@ -110,15 +111,15 @@ export function Characters() {
           </form>
         )}
         <p className="small muted">
-          {limit > 0 ? `Up to ${limit} characters. ` : ''}A game signs a character in with a character password, made on the{' '}
-          <Link to="/account/security#app-passwords">Security</Link> page: it can act as the characters you pick, and never as you.
+          {limit > 0 ? `Up to ${limit} characters. ` : ''}A game signs a character in with its handle and an app password made on the character's
+          page: it acts as that character only, never as you.
         </p>
       </Panel>
     </>
   )
 }
 
-/** One character's profile, edited through a session of it this account starts. */
+/** One character's profile and app passwords, edited through a session of it this account starts. */
 export function CharacterProfile({ did }: { did: string }) {
   const sess = useLoad(() => acall('vlpds.account.createControlledSession', { body: { account: did } }), [did])
   const caller = useMemo(() => (sess.data ? sessionCaller(sess.data) : undefined), [sess.data])
@@ -127,11 +128,21 @@ export function CharacterProfile({ did }: { did: string }) {
     <>
       <PageHead
         title={handle ? `@${handle}` : 'Character'}
-        desc="This character's name, bio and pictures."
+        desc="This character's name, bio and pictures, and the app passwords games sign it in with."
         crumbs={[{ to: '/account/characters', label: 'Characters' }]}
       />
       <ErrorNotice error={sess.error} />
-      {caller ? <ProfileEditor did={did} caller={caller} /> : !sess.error && <Loading />}
+      {caller ? (
+        <>
+          <ProfileEditor did={did} caller={caller} />
+          <AppPasswords
+            caller={caller}
+            desc="Passwords a game or app signs this character in with, using the character's handle. They act as this character only, never as you, and can't change its handle or identity."
+          />
+        </>
+      ) : (
+        !sess.error && <Loading />
+      )}
     </>
   )
 }
