@@ -80,11 +80,23 @@ export function didKeyOf(compressedSecp256k1: Uint8Array): string {
   return `did:key:z${b58encode(m)}`
 }
 
+/** A secp256k1 private key as a multikey (secp256k1-priv, 0x1301): the
+ * form PDS MOOver's restore and @atcute/crypto read. */
+export function privateMultikeyOf(sk: Uint8Array): string {
+  const m = new Uint8Array(2 + sk.length)
+  m.set([0x81, 0x26])
+  m.set(sk, 2)
+  return `z${b58encode(m)}`
+}
+
+export type RotationKey = { privateHex: string; privateMultikey: string; didKey: string }
+
 /** A fresh secp256k1 key pair. The private key exists only in the returned object. */
-export function generateRotationKey(): { privateHex: string; didKey: string } {
+export function generateRotationKey(): RotationKey {
   const sk = secp256k1.utils.randomSecretKey()
   const didKey = didKeyOf(secp256k1.getPublicKey(sk, true))
   const privateHex = hex(sk)
+  const privateMultikey = privateMultikeyOf(sk)
   sk.fill(0)
-  return { privateHex, didKey }
+  return { privateHex, privateMultikey, didKey }
 }

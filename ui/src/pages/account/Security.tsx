@@ -5,7 +5,7 @@ import { fmtTime } from '../../lib/format'
 import { useAction, useActingAsCharacter, useLoad, useSession } from '../../lib/hooks'
 import { Link } from '../../lib/router'
 import { acall, call, selfCaller, setSession, type Caller } from '../../lib/xrpc'
-import { RecoveryKeys } from './RecoveryKeys'
+import { RecoveryKeys, RecoveryKeyWarning, usePlcData } from './RecoveryKeys'
 import { SignInMethods } from './SignInMethods'
 import { SignInSecurity } from './SignIns'
 import { Passkeys, RecoveryCodes, SavedCodes } from './Passkeys'
@@ -13,6 +13,7 @@ import { AppScopePicker, serverAppDirectory, wantsChat, type AppScopes } from '.
 
 export function Security() {
   const [ver, setVer] = useState(0)
+  const plc = usePlcData()
   // a character signs in only through its controller: no sign-in methods of its own
   if (useActingAsCharacter())
     return (
@@ -25,12 +26,13 @@ export function Security() {
   return (
     <>
       <PageHead title="Security" desc="Passkeys and two-factor sign-in, where you've signed in, your recovery key, passwords for apps, and the apps you've connected." />
+      {plc.data && <RecoveryKeyWarning data={plc.data} onChange={plc.reload} />}
       <Passkeys onChange={() => setVer((v) => v + 1)} />
       <Totp onChange={() => setVer((v) => v + 1)} />
       <RecoveryCodes ver={ver} />
       <SignInMethods />
       <SignInSecurity ver={ver} />
-      <RecoveryKeys />
+      {plc.data && <RecoveryKeys data={plc.data} onChange={plc.reload} />}
       <AppPasswords />
       <ConnectedApps />
       <ChangePassword />

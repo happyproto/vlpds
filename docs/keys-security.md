@@ -209,10 +209,35 @@ exists. A new DID's `rotationKeys` are `[user key?, operator recovery key?, serv
   leaked rotation key or a bad deploy within 72 h. `vlpds admin ensure-recovery-key` adds it to DIDs created
   before it was set. It goes just ahead of the server key, so user keys keep their priority.
 - User recovery keys. These are keys the user holds, and they always come first. The account page's
-  Security tab adds or removes one (request an emailed code, sign, submit), and `/migrate`'s advanced mode
-  adds one when moving in. The browser can make the key (the private key is downloaded and never sent), or
-  the user can paste a did:key. A DID that lists a key that isn't ours is marked `plcExternalOps`, and from
+  Security tab shows the keys the user holds ahead of the server's, each with Replace, or a warning at
+  the top when there is none; the key is made in the browser, in place (the private key is downloaded or
+  copied, never sent), then an emailed code confirms one op that puts it first. Replace swaps a key for the new one in
+  that same op; for 72 hours the old key can still undo it, as a higher-priority key can undo any op the
+  server key signs. Pasting a key you already hold, or removing one, is left to identity tools such as
+  PDS MOOver. `/migrate`'s advanced mode adds one when moving in, made in the browser or pasted as a did:key. A DID that lists a key that isn't ours is marked `plcExternalOps`, and from
   then on its document is read from the directory.
+
+### A recovery key at sign-up
+
+With `--signup-recovery-key` (and a PLC directory), an OAuth sign-up that makes an account goes to
+"Protect your identity" before the app's consent screen, whatever the method (password, passkey, a
+sign-in provider, or the emailed code under `--require-email-confirmation`). The page's script (allowed
+by hash, no fetch, no libraries) makes a secp256k1 key with `crypto.getRandomValues` and shows the
+private key once, as a multikey, with Copy and "Download as a file" (the DID, handle, public key and
+the private key as a multikey and as hex: the formats goat and PDS MOOver's restore read). The private
+key is never in a form field, so the page can't send it. "Add it to my account", enabled once the person
+says they saved it, posts only the did:key. The server puts it first in the DID's rotation keys with one
+op signed by its own rotation key, and marks the DID `plcExternalOps`. That op needs no emailed code:
+it is allowed once, for 30 minutes, to the device that made the account in the same OAuth request. Both pages link the atproto guide's [Rotation Keys](https://atproto.com/guides/account-recovery#rotation-keys)
+and use its wording: lose the key and you lose this recovery option; anyone who gets it could take
+control of your identity. "Not
+now" changes nothing, and so does a request on another device. Either way the flow goes on to consent.
+`vlpds_signup_recovery_keys_total` counts `added` and `skipped`.
+
+Signing in on the account page itself (password, passkey, a sign-in provider, or its sign-up), where
+no app is waiting for a redirect, goes to "Protect your identity" first when the account has no key
+of its own ahead of the server's: the same flow, then the page asked for. "Not now" skips that step
+at sign-in in that browser for 30 days; the Security tab's warning stays until there is a key.
 
 vlpds only checks that the server key is present (on submit and activation), so users can put their own
 keys ahead of it. If the server key is lost, the server can't update its accounts' DIDs anymore, but users
