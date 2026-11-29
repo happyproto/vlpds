@@ -99,6 +99,7 @@ mod invite_codes;
 mod invites_optional;
 mod join_follow;
 mod kem_keys;
+mod kem_legacy;
 mod key_rotation;
 mod lexicons;
 mod link_previews;

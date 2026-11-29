@@ -203,6 +203,9 @@ pub async fn backfill_account(app: &App, did: &str) -> Result<Outcome, XrpcError
     if acct.kem_pubkey.is_some() || acct.status.as_deref() == Some("deleted") {
         return Ok(Outcome::Skipped);
     }
+    if let Some(legacy) = LegacyKemKey::of(&acct) {
+        return adopt_legacy(app, did, &acct, legacy).await;
+    }
     let key = crate::secrets::generate_kem_key();
     let (wrapped, pubkey) = app.secrets.wrap_kem_key(did, &key).await?;
     let did_key = format!("did:key:{pubkey}");
@@ -241,6 +244,55 @@ pub async fn backfill_account(app: &App, did: &str) -> Result<Outcome, XrpcError
         return Ok(Outcome::Unpublished);
     }
     Ok(Outcome::Published)
+}
+
+/// cavu: the key the Spaces alpha patches (October 22 to November 5) kept on
+/// the account as `kem_key`. Wrapped the same way (`Purpose::KemKey`, bound
+/// to the DID, the raw P-256 scalar) with the same multikey, so it is moved
+/// to `wrapped_kem_key`/`kem_pubkey` as it is: a new key would change every
+/// syncer's MAC secret for no reason.
+pub const LEGACY_KEM_KEY: &str = "kem_key";
+
+#[derive(serde::Deserialize)]
+struct LegacyKemKey {
+    wrapped: String,
+    pubkey: String,
+    #[serde(default)]
+    published: bool,
+}
+
+impl LegacyKemKey {
+    fn of(a: &state::Account) -> Option<LegacyKemKey> {
+        serde_json::from_value(a.extra.get(LEGACY_KEM_KEY)?.clone()).ok()
+    }
+}
+
+async fn adopt_legacy(app: &App, did: &str, acct: &state::Account, k: LegacyKemKey) -> Result<Outcome, XrpcError> {
+    // the patches retried publishing a key they couldn't yet: once more here
+    let published = k.published
+        || match &app.plc {
+            Some(plc) => plc.publish_kem_key(did, &format!("did:key:{}", k.pubkey), &app.public_url).await?,
+            None => !crate::xrpc::server::has_external_did(acct),
+        };
+    let identity = published && !k.published && acct.status.as_deref() != Some("takendown");
+    let (wrapped, pubkey) = (k.wrapped, k.pubkey.clone());
+    app.mutate_account(did, identity, false, false, move |a| {
+        if a.kem_pubkey.is_some() {
+            return Ok(false);
+        }
+        a.wrapped_kem_key = Some(wrapped);
+        a.kem_pubkey = Some(pubkey);
+        a.extra.remove(LEGACY_KEM_KEY);
+        Ok(true)
+    })
+    .await?;
+    app.did_resolver.invalidate(did);
+    tracing::info!(%did, kem_key = %k.pubkey, published, "kem key kept from the Spaces alpha patches");
+    if !published {
+        tracing::warn!(%did, kem_key = %k.pubkey, "cannot publish kem key, account must update its did doc");
+        return Ok(Outcome::Unpublished);
+    }
+    Ok(Outcome::Skipped)
 }
 
 /// With Spaces off: the accounts this node creates get no key, so the
