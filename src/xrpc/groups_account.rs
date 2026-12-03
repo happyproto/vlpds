@@ -1,7 +1,8 @@
 //! The account page's Groups screens (`--groups`;
-//! ui/src/pages/account/Groups.tsx): the signed-in account's groups hosted
-//! here, making one, running one as far as its roles allow, and its inbox of
-//! invites.
+//! ui/src/pages/account/Groups.tsx): the signed-in account's groups (hosted
+//! here, and elsewhere through `groups_member`), making one, running one
+//! hosted here as far as its roles allow, its moderation queue, and the
+//! account's inbox of invites.
 //!
 //! The account page is a first-party session of the *member*, never a
 //! session of the group. A method that changes a group takes `group` and
@@ -14,11 +15,13 @@
 //!
 //! The person methods (`join`, `cancelJoinRequest`, `leave`) are
 //! `org.atgrp.requestJoin` and the rest for the signed-in account, served
-//! here without a service-auth round trip.
+//! in process for a group here and at the group's host for one elsewhere,
+//! with the account's `org.atgrp.confirmation` kept in step
+//! (`groups_member`).
 //!
 //! Routing: methods naming a `group` run on the node holding the group's
 //! shard ([`GROUP_ROUTED`], `crate::forward`), where its generation guard
-//! lives. The listings (`listMyGroups`, `listMyInvites`) read groups
+//! lives; the person methods run on the caller's. The listings (`listMyGroups`, `listMyInvites`) read groups
 //! through `GroupView` on the caller's node, so on a cluster they show only
 //! the groups whose shards it holds, as the OAuth chooser does.
 //!
@@ -27,6 +30,10 @@
 //! passwords for it, each acting for them (`apppass/` rows of the group,
 //! whose `member` names them; `Credentials::AppPassword::group`); a member
 //! whose roles hold `authManageAdmin` sees and ends everyone's.
+//!
+//! The moderation queue as the member (`querySubjects`,
+//! `querySubjectHistory`, `updateSubject`): `org.atgrp.mod.*` with the
+//! member's roles held now, each subject with its handle.
 //!
 //! Storage (private): `_invites:{invitee}` / `g:{group}`, a hint that
 //! `group` wrote an invite in `invitee`'s inbox, checked against the
@@ -72,10 +79,16 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/xrpc/vlpds.groups.createAppPassword", post(create_app_password))
         .route("/xrpc/vlpds.groups.listAppPasswords", get(list_app_passwords))
         .route("/xrpc/vlpds.groups.revokeAppPassword", post(revoke_app_password))
+        .route("/xrpc/vlpds.groups.querySubjects", get(query_subjects))
+        .route("/xrpc/vlpds.groups.querySubjectHistory", get(query_subject_history))
+        .route("/xrpc/vlpds.groups.updateSubject", post(update_subject))
 }
 
 /// The methods that name a `group` (the query of a GET, the body of a
-/// POST) and run where the group's shard is.
+/// POST) and run where the group's shard is. `join`, `cancelJoinRequest`
+/// and `leave` aren't: they run where the caller's shard is
+/// (`groups_member`), which writes their confirmation, and reach the group
+/// wherever it is.
 pub const GROUP_ROUTED: [&str; 19] = [
     "vlpds.groups.getGroup",
     "vlpds.groups.putMember",
@@ -88,14 +101,14 @@ pub const GROUP_ROUTED: [&str; 19] = [
     "vlpds.groups.listInvites",
     "vlpds.groups.invite",
     "vlpds.groups.revokeInvite",
-    "vlpds.groups.join",
-    "vlpds.groups.cancelJoinRequest",
-    "vlpds.groups.leave",
     "vlpds.groups.listSessions",
     "vlpds.groups.revokeSession",
     "vlpds.groups.createAppPassword",
     "vlpds.groups.listAppPasswords",
     "vlpds.groups.revokeAppPassword",
+    "vlpds.groups.querySubjects",
+    "vlpds.groups.querySubjectHistory",
+    "vlpds.groups.updateSubject",
 ];
 
 /// The permission sets a role's permissions are picked from: the bundled
@@ -176,7 +189,7 @@ fn abilities(app: &App, group: &str, me: &str, held: &Held) -> J {
 }
 
 fn can_manage(abilities: &J) -> bool {
-    ["members", "removeMembers", "roles", "about", "config", "invite", "requests"]
+    ["members", "removeMembers", "roles", "about", "config", "invite", "requests", "moderate"]
         .iter()
         .any(|k| abilities[k].as_bool() == Some(true))
 }
@@ -246,7 +259,9 @@ async fn summary(app: &App, view: &GroupView, handle: &str, me: &str) -> XResult
     }))
 }
 
-/// vlpds.groups.listMyGroups: the groups hosted here the caller belongs to.
+/// vlpds.groups.listMyGroups: the groups hosted here the caller belongs
+/// to, then their groups hosted elsewhere (`groups_member::remote_groups`:
+/// from their confirmations and pending requests).
 async fn list_my_groups(State(app): AppState, Auth(creds): Auth) -> XResult<Json<J>> {
     let me = me(&app, &creds)?;
     let mut out = Vec::new();
@@ -254,6 +269,13 @@ async fn list_my_groups(State(app): AppState, Auth(creds): Auth) -> XResult<Json
         let Ok(view) = GroupView::load(&app, &did).await else { continue };
         out.push(summary(&app, &view, &handle, &me).await?);
     }
+    let here: BTreeSet<String> = out.iter().filter_map(|g| g["did"].as_str().map(String::from)).collect();
+    out.extend(
+        super::groups_member::remote_groups(&app, &me)
+            .await
+            .into_iter()
+            .filter(|g| !g["did"].as_str().is_some_and(|d| here.contains(d))),
+    );
     Ok(Json(json!({"groups": out})))
 }
 
@@ -609,7 +631,7 @@ async fn deny_join_request(State(app): AppState, Auth(creds): Auth, Json(inp): J
     Ok(Json(json!({})))
 }
 
-fn invite_json(group: &str, invitee: &str, rkey: &str, v: &J, now_ms: i64) -> J {
+pub(super) fn invite_json(group: &str, invitee: &str, rkey: &str, v: &J, now_ms: i64) -> J {
     let live = match v.get("expiresAt") {
         None | Some(J::Null) => true,
         Some(e) => e
@@ -728,30 +750,31 @@ async fn revoke_invite(State(app): AppState, Auth(creds): Auth, Json(inp): Json<
     Ok(Json(json!({})))
 }
 
-/// vlpds.groups.join: `org.atgrp.requestJoin` for the caller.
+/// vlpds.groups.join: `org.atgrp.requestJoin` for the caller, at the
+/// group's host, here or elsewhere; admitted, their confirmation is
+/// written (`groups_member::join`).
 async fn join_group(State(app): AppState, Auth(creds): Auth, Json(inp): Json<RequestJoinIn>) -> XResult<Json<J>> {
     let me = me(&app, &creds)?;
     active_person(&app, &me).await?;
     crate::ratelimit::check_space_write(Some(&me), crate::ratelimit::CREATE_POINTS)?;
-    let joined = join::request_join(&app, &me, &inp).await?;
-    follow_now(&app, &inp.group).await;
-    Ok(Json(joined.to_json()))
+    Ok(Json(super::groups_member::join(&app, &me, &inp).await?))
 }
 
-/// vlpds.groups.cancelJoinRequest: `org.atgrp.cancelJoinRequest` for the caller.
+/// vlpds.groups.cancelJoinRequest: `org.atgrp.cancelJoinRequest` for the
+/// caller, at the group's host.
 async fn cancel_join_request(State(app): AppState, Auth(creds): Auth, Json(inp): Json<GroupQ>) -> XResult<Json<J>> {
     let me = me(&app, &creds)?;
     crate::ratelimit::check_space_write(Some(&me), crate::ratelimit::DELETE_POINTS)?;
-    join::cancel_join_request(&app, &me, &inp.group).await?;
+    super::groups_member::cancel_join_request(&app, &me, &inp.group).await?;
     Ok(Json(json!({})))
 }
 
-/// vlpds.groups.leave: `org.atgrp.leaveGroup` for the caller.
+/// vlpds.groups.leave: `org.atgrp.leaveGroup` for the caller, at the
+/// group's host; their confirmation is deleted.
 async fn leave_group(State(app): AppState, Auth(creds): Auth, Json(inp): Json<GroupQ>) -> XResult<Json<J>> {
     let me = me(&app, &creds)?;
     crate::ratelimit::check_space_write(Some(&me), crate::ratelimit::DELETE_POINTS)?;
-    join::leave_group(&app, &me, &inp.group).await?;
-    follow_now(&app, &inp.group).await;
+    super::groups_member::leave(&app, &me, &inp.group).await?;
     Ok(Json(json!({})))
 }
 
@@ -967,6 +990,93 @@ async fn revoke_app_password(
     Ok(Json(json!({})))
 }
 
+// --- the moderation queue, as the member ---
+
+#[derive(Deserialize)]
+struct SubjectsIn {
+    group: String,
+    status: Option<String>,
+    /// One tag to filter by.
+    tag: Option<String>,
+    sort: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+/// vlpds.groups.querySubjects: `org.atgrp.mod.querySubjects` as the
+/// caller (their roles must hold it: `authModerate`).
+async fn query_subjects(State(app): AppState, Auth(creds): Auth, Query(q): Query<SubjectsIn>) -> XResult<Json<J>> {
+    use crate::groups::moderation as m;
+    let me = me(&app, &creds)?;
+    let held = held_now(&app, &q.group, &me).await?;
+    let page = m::Page { sort: q.sort, limit: super::extract::limit_param(q.limit, 50, 1, 100)?, cursor: q.cursor };
+    let sq = m::SubjectsQ { status: q.status.filter(|s| !s.is_empty()), tags: q.tag.into_iter().collect(), page };
+    let mut out = m::query_subjects(&app, &q.group, &held, &sq).await?;
+    if let Some(subjects) = out["subjects"].as_array_mut() {
+        for s in subjects {
+            let subject = s["subject"].as_str().unwrap_or_default().to_string();
+            if subject.starts_with("did:") {
+                s["handle"] = json!(handle_of(&app, &subject).await);
+            }
+        }
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+struct SubjectHistoryIn {
+    group: String,
+    subject: String,
+    cid: Option<String>,
+    sort: Option<String>,
+    limit: Option<i64>,
+    cursor: Option<String>,
+}
+
+/// vlpds.groups.querySubjectHistory: `org.atgrp.mod.querySubjectHistory`
+/// as the caller, with who acted's handles.
+async fn query_subject_history(
+    State(app): AppState,
+    Auth(creds): Auth,
+    Query(q): Query<SubjectHistoryIn>,
+) -> XResult<Json<J>> {
+    use crate::groups::moderation as m;
+    let me = me(&app, &creds)?;
+    let held = held_now(&app, &q.group, &me).await?;
+    let page = m::Page { sort: q.sort, limit: super::extract::limit_param(q.limit, 50, 1, 100)?, cursor: q.cursor };
+    let mut out = m::query_subject_history(&app, &q.group, &held, &q.subject, q.cid.as_deref(), &page).await?;
+    if let Some(events) = out["events"].as_array_mut() {
+        for e in events {
+            if let Some(by) = e["createdBy"].as_str().map(String::from) {
+                e["createdByHandle"] = json!(handle_of(&app, &by).await);
+            }
+        }
+    }
+    Ok(Json(out))
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateSubjectIn {
+    group: String,
+    #[serde(flatten)]
+    update: J,
+}
+
+/// vlpds.groups.updateSubject: `org.atgrp.mod.updateSubject` as the
+/// caller: resolve or reopen, a note, tags.
+async fn update_subject(State(app): AppState, Auth(creds): Auth, Json(inp): Json<UpdateSubjectIn>) -> XResult<Json<J>> {
+    use crate::groups::moderation as m;
+    let me = me(&app, &creds)?;
+    let input = inp.update;
+    crate::lexicon::validate_input(m::UPDATE_SUBJECT, &input).map_err(|e| XrpcError::bad("InvalidRequest", e))?;
+    let update: m::UpdateIn =
+        serde_json::from_value(input).map_err(|e| XrpcError::bad("InvalidRequest", e.to_string()))?;
+    crate::ratelimit::check_space_write(Some(&me), crate::ratelimit::UPDATE_POINTS)?;
+    let held = held_now(&app, &inp.group, &me).await?;
+    Ok(Json(m::update_subject(&app, &inp.group, &me, &held, &update).await?))
+}
+
 // --- the caller's inbox ---
 
 fn hint_routing(invitee: &str) -> String {
@@ -974,6 +1084,12 @@ fn hint_routing(invitee: &str) -> String {
 }
 
 const HINT: &str = "g:";
+
+/// Drops the hint that `group` (here) invited `invitee`.
+pub(super) async fn forget_invite_hint(app: &App, invitee: &str, group: &str) {
+    let r = hint_routing(invitee);
+    let _ = app.put_private(&r, vec![super::server::pmut(&r, &format!("{HINT}{group}"), None)]).await;
+}
 
 /// Remembers that `group` wrote an invite in `invitee`'s inbox, so the
 /// invitee's account page finds it. A hint only: logged, never failed.
@@ -1010,34 +1126,49 @@ async fn invite_candidates(app: &App, me: &str) -> BTreeSet<String> {
     out
 }
 
-/// vlpds.groups.listMyInvites: the caller's inbox (whether it exists) and
-/// the live invites in it from groups hosted here that they aren't in.
+/// vlpds.groups.listMyInvites: the caller's inbox (whether it exists), the
+/// live invites in it from groups here and elsewhere that they aren't in
+/// (not from groups they blocked, nor those they ignored; the newest
+/// [`super::groups_member::INVITES_PER_GROUP`] of each group's), and the
+/// groups they blocked.
 async fn list_my_invites(State(app): AppState, Auth(creds): Auth) -> XResult<Json<J>> {
     let me = me(&app, &creds)?;
     let inbox = Space::parse(&join::inbox(&me).uri())?;
     let exists = super::space_policy::space_row_opt(&app, &inbox).await?.is_some_and(|r| r.live());
     let now = chrono::Utc::now().timestamp_millis();
+    let blocked = super::groups_member::blocked(&app, &me).await;
     let mut out = Vec::new();
+    let mut elsewhere = Vec::new();
     for group in invite_candidates(&app, &me).await {
+        if blocked.contains(&group) {
+            continue;
+        }
+        if !super::groups_member::here(&app, &group).await {
+            elsewhere.push(group);
+            continue;
+        }
         let Ok(Some(acct)) = super::server::account_if_exists(&app, &group).await else { continue };
-        if !crate::groups::is_group(&acct) || acct.status.is_some() {
+        if acct.status.is_some() {
             continue;
         }
         let Ok(view) = GroupView::load(&app, &group).await else { continue };
         let invites = view.records_in(&join::inbox(&me), INVITE).await?;
-        let live: Vec<J> = invites
+        let mut live: Vec<J> = invites
             .iter()
             .map(|(rkey, v)| invite_json(&group, &me, rkey, v, now))
             .filter(|i| i["live"] == json!(true))
             .collect();
         if live.is_empty() {
-            let r = hint_routing(&me);
-            let _ = app.put_private(&r, vec![super::server::pmut(&r, &format!("{HINT}{group}"), None)]).await;
+            forget_invite_hint(&app, &me, &group).await;
             continue;
         }
         if view.membership(&me).await?.is_some() {
             continue;
         }
+        let ignored = super::groups_member::ignored(&app, &me, &group).await;
+        live.retain(|i| !ignored.contains(i["uri"].as_str().unwrap_or_default()));
+        live.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
+        live.truncate(super::groups_member::INVITES_PER_GROUP);
         let about = about_of(&view).await?;
         for mut i in live {
             i["group"] = json!({
@@ -1049,8 +1180,10 @@ async fn list_my_invites(State(app): AppState, Auth(creds): Auth) -> XResult<Jso
             out.push(i);
         }
     }
+    out.extend(super::groups_member::remote_invites(&app, &me, elsewhere, now).await);
     out.sort_by(|a, b| b["createdAt"].as_str().cmp(&a["createdAt"].as_str()));
-    Ok(Json(json!({"inbox": {"space": inbox.uri, "exists": exists}, "invites": out})))
+    let blocked = super::groups_member::blocked_list(&app, &me).await;
+    Ok(Json(json!({"inbox": {"space": inbox.uri, "exists": exists}, "invites": out, "blocked": blocked})))
 }
 
 /// vlpds.groups.createInbox: the caller's `org.atgrp.inbox/self`, a
