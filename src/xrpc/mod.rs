@@ -23,6 +23,7 @@ pub mod extract;
 mod feature_level;
 pub mod federated;
 pub mod firehose_subs;
+mod groups;
 mod handle_domains;
 mod identity;
 pub mod import_budget;
@@ -320,6 +321,10 @@ pub fn router(app: Arc<App>) -> Router {
                         .merge(space_import::routes())
                         .merge(space_meta::routes())
                         .merge(admin_tools::space_routes()),
+                    false => Router::new(),
+                })
+                .merge(match app.config.groups {
+                    true => groups::routes(),
                     false => Router::new(),
                 }),
         ))
