@@ -765,6 +765,43 @@ A build without groups reads a group's spaces as closed to everyone but the
 group (their rows carry the closest older form, a member list with no
 members).
 
+## Interop
+
+Tested against the reference group host (`bluesky-social/group-host`
+0.8.0, with its `atgrp` CLI and the reference PDS on the spaces alpha) and
+vivarium 0.0.11, both ways round: accounts here in their groups, and their
+accounts in groups here. Joining, approval, confirmations, invites into an
+inbox on either side, reading a group's spaces with a delegation and
+`authorizeSpaceSync`, a removed member's credentials revoked at the
+member's server, reports, appeals and the self history all work.
+
+Known differences:
+
+- A group's own DID document, on both, names only `#atproto_pds`. This
+  server finds the group host through that host's `describeServer` DID
+  (see [Members here, groups anywhere](#members-here-groups-anywhere)).
+- `listJoinRequests`, `denyJoinRequest` and the moderators' `mod.*`
+  methods take a group session here, as the spec and vivarium have them.
+  The reference also takes a member's service auth, and its `atgrp` CLI
+  uses that, so `atgrp join` and `atgrp mod` don't work against this
+  server. Commands that write as the group go through the reference's own
+  `org.atgrp.internal.getGroupAuth`, which this server doesn't have.
+  `atgrp group handle` and `atgrp group deactivate` work.
+- Neither can take a group moving out of this server. The reference moves
+  groups only between its own hosts (`org.atgrp.internal.migrate*`), and
+  vivarium's `createAccount` takes no existing DID.
+- The reference's group sign-in sends a member to their own server from a
+  console that must be `https` at a public name. That wasn't tried against
+  this server. vivarium lets a member pick who they are without signing in.
+- The reference keeps a labeler listing the six `org.atgrp.mod.defs`
+  reasons and refuses other report reasons. A group here without a labeler
+  takes any reason.
+- When a member here leaves, the group's host refuses the notice that their
+  confirmation was deleted, since they no longer write in the members
+  space. Both hosts have dropped the member's records there by then.
+- DID documents that give keys in the legacy 2019 form (the reference's
+  test PLC does) are read as Multikey.
+
 ## What's not here yet
 
 - Moving a group in. `importSpaceMeta` refuses an `org.atgrp.policy`
