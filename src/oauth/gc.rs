@@ -300,6 +300,7 @@ mod tests {
             ip: None,
             controller: None,
             controller_epoch: String::new(),
+            member: None,
         };
 
         assert!(!session_expired(&s, now));
