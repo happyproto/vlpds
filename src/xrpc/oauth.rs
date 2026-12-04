@@ -637,7 +637,7 @@ fn pkce_challenge(p: &HashMap<String, String>) -> Result<(String, String), OAuth
     Ok((code_challenge, method))
 }
 
-fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
+pub(crate) fn cookie(headers: &HeaderMap, name: &str) -> Option<String> {
     for v in headers.get_all(header::COOKIE) {
         for part in v.to_str().ok()?.split(';') {
             if let Some((k, val)) = part.trim().split_once('=') {
@@ -2367,8 +2367,15 @@ async fn authorize_sign_in(
         };
         if !ident.is_empty() && !here {
             if let Some(remote) = super::owner_signin::remote_of(&app, &ident).await {
-                return super::owner_signin::start(&app, &flow.device, flow.new_cookie, Some(flow.id.clone()), remote)
-                    .await;
+                return super::owner_signin::start(
+                    &app,
+                    &flow.device,
+                    flow.new_cookie,
+                    Some(flow.id.clone()),
+                    remote,
+                    None,
+                )
+                .await;
             }
         }
     }

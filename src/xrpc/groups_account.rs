@@ -363,11 +363,16 @@ async fn get_group(State(app): AppState, Auth(creds): Auth, Query(q): Query<Grou
     if reads_members {
         out["roles"] = json!(view.roles.values().map(|r| role_json(&q.group, r)).collect::<Vec<_>>());
         let mut members = Vec::new();
+        // whose confirmation the group has heard of (0032)
+        let confirmed = view.writers_with_records(&members_space(&q.group)).await?;
         for (rkey, v) in view.records_in(&members_space(&q.group), MEMBERSHIP).await?.into_iter().take(LIST_MAX) {
             let did = record_key_to_did(&rkey);
             let m = Membership::from_record(&v);
             let handle = handle_of(&app, &did).await;
-            members.push(json!({"did": did, "handle": handle, "roles": m.roles, "createdAt": m.created_at}));
+            let c = confirmed.contains(&did);
+            members.push(
+                json!({"did": did, "handle": handle, "roles": m.roles, "createdAt": m.created_at, "confirmed": c}),
+            );
         }
         out["members"] = json!(members);
         out["permissionSets"] = json!(permission_sets());
