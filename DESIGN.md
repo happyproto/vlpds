@@ -711,7 +711,7 @@ no cleartext peer mode), and is authorized by the shared internal token
   and the advertised one differ in practice (`0.0.0.0` vs a host name, a
   fault proxy in bench/ha, a container port).
 - **Peer listener.** `--peer-listen` serves the full app (XRPC, OAuth,
-  `/internal/*`) with the peer h2 profile over TLS 1.3 (rustls, ring),
+  `/internal/*`) with the peer h2 profile over TLS 1.3 (rustls, aws-lc-rs, X25519MLKEM768 first),
   client certificates required. `--listen` always serves
   `server::public_router`: `/internal/*` answers 404 and the peer-only
   headers (`x-vlpds-forwarded`, `x-vlpds-internal`, `x-vlpds-client-ip`) are
