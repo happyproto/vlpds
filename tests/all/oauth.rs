@@ -2127,6 +2127,9 @@ mod ref_oauth;
 #[path = "oauth_first_party.rs"]
 mod oauth_first_party;
 
+#[path = "oauth_delegation.rs"]
+mod oauth_delegation;
+
 /// A new pushed request in browser `b`, signed in with the password only:
 /// the page that follows.
 pub(crate) async fn password_step(s: &Srv, b: &mut Browser, f: &Flow<'_>, acct: &Account) -> String {

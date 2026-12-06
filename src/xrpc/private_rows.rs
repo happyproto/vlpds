@@ -78,6 +78,7 @@ pub fn passkey_row_fixtures(did: &str) -> Vec<PrivateRow> {
         controller: None,
         controller_epoch: String::new(),
         member: None,
+        delegated_from: None,
     };
     let dev = o::Device {
         id: "dev-passkey".into(),
@@ -138,6 +139,7 @@ pub fn federated_row_fixtures(did: &str) -> Vec<PrivateRow> {
         controller: None,
         controller_epoch: String::new(),
         member: None,
+        delegated_from: None,
     };
     let dev = o::Device {
         id: "dev-federated".into(),
@@ -291,6 +293,7 @@ fn shared_fixture_rows(did: &str) -> Vec<PrivateRow> {
         controller: None,
         controller_epoch: String::new(),
         member: None,
+        delegated_from: None,
     };
 
     let dev = o::Device {

@@ -21,6 +21,9 @@ use std::sync::LazyLock;
 
 pub use crate::oauth::ScopeSet;
 
+#[path = "oauth_delegation.rs"]
+mod delegation;
+
 const DEVICE_COOKIE: &str = "vlpds-device";
 const PENDING_2FA_TTL: i64 = 5 * 60;
 /// Per pending sign-in, before the password step must be redone (the
@@ -164,6 +167,7 @@ pub async fn route_key(app: &App, path: &str, query: Option<&str>, headers: &Hea
             match p.get("grant_type").map(String::as_str) {
                 Some("authorization_code") => store::code_request_id(p.get("code")?).map(|id| store::req_routing(&id)),
                 Some("refresh_token") => store::parse_refresh_token(p.get("refresh_token")?).map(|r| r.did),
+                Some(delegation::TOKEN_EXCHANGE) => delegation::route_key(&p),
                 _ => None,
             }
         }
@@ -249,13 +253,19 @@ async fn first_party_metadata(State(app): AppState) -> Response {
 
 async fn authorization_server_metadata(State(app): AppState) -> Response {
     let iss = issuer(&app);
+    let mut scopes_supported = vec!["atproto", "transition:email", "transition:generic", "transition:chat.bsky"];
+    let mut grant_types_supported = vec!["authorization_code", "refresh_token"];
+    if app.config.oauth_delegation {
+        scopes_supported.push(crate::oauth::scopes::DELEGATE_SCOPE);
+        grant_types_supported.push(delegation::TOKEN_EXCHANGE);
+    }
     let mut r = Json(json!({
         "issuer": iss,
-        "scopes_supported": ["atproto", "transition:email", "transition:generic", "transition:chat.bsky"],
+        "scopes_supported": scopes_supported,
         "subject_types_supported": ["public"],
         "response_types_supported": ["code"],
         "response_modes_supported": ["query", "fragment", "form_post"],
-        "grant_types_supported": ["authorization_code", "refresh_token"],
+        "grant_types_supported": grant_types_supported,
         "code_challenge_methods_supported": ["S256"],
         "ui_locales_supported": ["en-US"],
         "display_values_supported": ["page", "popup", "touch"],
@@ -533,7 +543,7 @@ async fn validate_authorization_request(
             .map(String::from)
             .ok_or_else(|| OAuthError::invalid_request("redirect_uri is required"))?,
     };
-    let scope = requested_scope(client, &g("scope").unwrap_or_default(), app.config.spaces)?;
+    let scope = requested_scope(client, &g("scope").unwrap_or_default(), &app.config)?;
     let (code_challenge, method) = pkce_challenge(p)?;
     let response_mode = g("response_mode");
     match response_mode.as_deref() {
@@ -595,7 +605,7 @@ async fn validate_authorization_request(
 
 /// Declared by the client, deduplicated, with `atproto`. `space:` scopes
 /// only with `--spaces`.
-fn requested_scope(client: &Client, requested: &str, spaces: bool) -> Result<String, OAuthError> {
+fn requested_scope(client: &Client, requested: &str, config: &crate::server::Config) -> Result<String, OAuthError> {
     let mut scopes: Vec<&str> = Vec::new();
     for s in requested.split(' ').filter(|s| !s.is_empty()) {
         if !client.scopes.iter().any(|c| c == s) {
@@ -606,7 +616,9 @@ fn requested_scope(client: &Client, requested: &str, spaces: bool) -> Result<Str
         if s == "openid" {
             return Err(OAuthError::invalid_scope("OpenID Connect is not compatible with atproto"));
         }
-        let known = is_atproto_oauth_scope(s) || (spaces && crate::oauth::scopes::is_space_scope(s));
+        let known = is_atproto_oauth_scope(s)
+            || (config.spaces && crate::oauth::scopes::is_space_scope(s))
+            || (config.oauth_delegation && s == crate::oauth::scopes::DELEGATE_SCOPE);
         if known && !scopes.contains(&s) {
             scopes.push(s);
         }
@@ -3547,6 +3559,9 @@ async fn token_inner(app: &Arc<App>, headers: &HeaderMap, body: &[u8], ip: Optio
     match grant_type {
         "authorization_code" => code_grant(app, &client, client_auth, &p, &proof, ip).await,
         "refresh_token" => refresh_grant(app, &client, client_auth, &p, &proof, ip).await,
+        delegation::TOKEN_EXCHANGE if app.config.oauth_delegation => {
+            delegation::grant(app, &client, client_auth, &p, &proof, ip).await
+        }
         "" => Err(OAuthError::invalid_request("Missing \"grant_type\"")),
         g => Err(OAuthError::unsupported_grant_type(&format!("Unsupported grant_type \"{g}\""))),
     }
@@ -3582,7 +3597,7 @@ async fn code_grant(
     }
     if let Some((did, sid)) = &req.consumed {
         // code reuse: revoke what the first use issued
-        store::delete_session(app, did, sid).await?;
+        store::revoke_session(app, did, sid).await?;
         return Err(OAuthError::invalid_grant("Code replayed"));
     }
     let did = req.did.clone().ok_or_else(|| OAuthError::invalid_grant("Invalid code"))?;
@@ -3653,6 +3668,7 @@ async fn code_grant(
         controller: req.controller.clone(),
         controller_epoch: req.controller_epoch.clone(),
         member: req.member.clone(),
+        delegated_from: None,
     };
     req.consumed = Some((did.clone(), s.id.clone()));
     store::put_request(app, &rid, Some(&req)).await?;
@@ -3758,7 +3774,7 @@ async fn refresh_grant(
     }
     if parsed.generation < s.refresh_gen {
         // a rotated-out token presented again: assume theft
-        store::delete_session(app, &s.did, &s.id).await?;
+        store::revoke_session(app, &s.did, &s.id).await?;
         return Err(OAuthError::invalid_grant("Refresh token replayed"));
     }
     if s.client_id != client.id {
@@ -3806,6 +3822,11 @@ async fn refresh_grant(
             return Err(OAuthError::invalid_grant(&m));
         }
     };
+    // a delegated session never grows past what was shared with it
+    if !delegation::within_ceiling(&s) {
+        store::delete_session(app, &s.did, &s.id).await?;
+        return Err(OAuthError::invalid_grant("The session's scope is more than was shared with it"));
+    }
     s.refresh_gen += 1;
     super::cas::pause_point("oauth_refresh", &s.did).await;
     // only if the row is still the one read: a revocation since is not undone
@@ -3837,14 +3858,14 @@ async fn revoke_inner(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<(),
     if let Some(r) = store::parse_refresh_token(tok) {
         if let Some(s) = store::get_session(app, &r.did, &r.session_id).await? {
             if r.authentic(&k.refresh, &s) && s.client_id == client.id {
-                store::delete_session(app, &s.did, &s.id).await?;
+                store::revoke_session(app, &s.did, &s.id).await?;
             }
         }
     } else if let Ok(jwt) = k.server.verify(tok, "at+jwt") {
         if let (Some(did), Some(sid)) = (jwt.claim_str("sub"), jwt.claim_str("sid")) {
             if let Some(s) = store::get_session(app, did, sid).await? {
                 if s.client_id == client.id {
-                    store::delete_session(app, did, sid).await?;
+                    store::revoke_session(app, did, sid).await?;
                 }
             }
         }
@@ -3854,7 +3875,7 @@ async fn revoke_inner(app: &App, headers: &HeaderMap, body: &[u8]) -> Result<(),
         if let Some(req) = store::get_request(app, &rid).await? {
             if code_matches(&req, tok) && req.client_id == client.id {
                 if let Some((did, sid)) = &req.consumed {
-                    store::delete_session(app, did, sid).await?;
+                    store::revoke_session(app, did, sid).await?;
                 }
                 store::put_request(app, &rid, None).await?;
             }
@@ -3995,8 +4016,8 @@ pub async fn verify_dpop(app: &App, token: &str, parts: &Parts) -> XResult<Crede
     if let Some(st) = acct.as_ref().ok().filter(|a| crate::groups::is_group(a)).and_then(|a| a.status.as_deref()) {
         return Err(super::inactive_account_error(st));
     }
-    let (auth_time, member) = match s {
-        Some(s) if s.token_id == jti && s.client_id == client_id => (s.auth_time, s.member),
+    let (auth_time, member, delegated) = match s {
+        Some(s) if s.token_id == jti && s.client_id == client_id => (s.auth_time, s.member, s.delegated_from.is_some()),
         _ => return Err(dpop_fail("invalid_token", "Token has been revoked")),
     };
     let scopes = ScopeSet::new(jwt.claim_str("scope").unwrap_or(""));
@@ -4016,7 +4037,9 @@ pub async fn verify_dpop(app: &App, token: &str, parts: &Parts) -> XResult<Crede
             })
         }
     };
-    let first_party = group.is_none() && app.config.first_party_clients.iter().any(|c| c == client_id);
+    // a delegated session is only what was shared with it, whichever
+    // client holds it
+    let first_party = group.is_none() && !delegated && app.config.first_party_clients.iter().any(|c| c == client_id);
     Ok(Credentials::OAuth {
         did: did.to_string(),
         client_id: client_id.to_string(),
@@ -4643,7 +4666,7 @@ async fn account_revoke(State(app): AppState, headers: HeaderMap, body: AxBytes)
             "You are not signed in to that account on this device.",
         );
     }
-    if let Err(e) = store::delete_session(&app, &did, &sid).await {
+    if let Err(e) = store::revoke_session(&app, &did, &sid).await {
         return server_error_page(&app, "Error", &e.description);
     }
     redirect_to("/oauth/account")
@@ -4689,6 +4712,14 @@ async fn xrpc_list_sessions(State(app): AppState, Auth(creds): Auth) -> XResult<
             "updatedAt": rfc3339(s.updated_at),
             "accessExpiresAt": rfc3339(s.expires_at),
         }));
+        if let (Some(d), Some(o)) = (&s.delegated_from, out.last_mut()) {
+            // the app that shared it
+            o["delegatedBy"] = json!({
+                "sessionId": d.session_id,
+                "clientId": d.client_id,
+                "name": rollup::client_label(&d.client_id, rollup::is_loopback(&d.client_id)),
+            });
+        }
     }
     Ok(Json(json!({"sessions": out})))
 }
@@ -4707,6 +4738,6 @@ async fn xrpc_revoke_session(
     if store::get_session(&app, &did, &inp.id).await.map_err(|e| XrpcError::internal(e.description))?.is_none() {
         return Err(XrpcError::bad("SessionNotFound", "no such OAuth session"));
     }
-    store::delete_session(&app, &did, &inp.id).await.map_err(|e| XrpcError::internal(e.description))?;
+    store::revoke_session(&app, &did, &inp.id).await.map_err(|e| XrpcError::internal(e.description))?;
     Ok(Json(json!({})))
 }
