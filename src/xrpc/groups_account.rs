@@ -147,10 +147,70 @@ pub(super) async fn active_person(app: &App, did: &str) -> XResult<()> {
     Ok(())
 }
 
-/// The handle of an account in this cluster, if it is active.
+/// The handle to show for `did`: an active account in this cluster's own,
+/// else (an account on another server) the handle its DID document claims,
+/// if that handle resolves back to the DID. None: show the DID.
 pub(super) async fn handle_of(app: &App, did: &str) -> Option<String> {
-    let a = super::internal::account_anywhere(app, did).await.ok()?;
-    a.status.is_none().then_some(a.handle)
+    match super::internal::account_anywhere(app, did).await {
+        Ok(a) => a.status.is_none().then_some(a.handle),
+        Err(_) => remote_handle(app, did).await,
+    }
+}
+
+/// [`handle_of`] for many DIDs at once, in order, a few lookups at a time.
+pub(super) async fn handles_of(app: &App, dids: &[String]) -> Vec<Option<String>> {
+    use futures::StreamExt;
+    let futs: Vec<_> = dids.iter().cloned().map(|d| async move { handle_of(app, &d).await }).collect();
+    futures::stream::iter(futs).buffered(8).collect().await
+}
+
+const REMOTE_HANDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(4);
+const REMOTE_HANDLE_TTL: std::time::Duration = std::time::Duration::from_secs(600);
+const REMOTE_HANDLE_CACHE_MAX: usize = 4096;
+
+type HandleCache = std::sync::Mutex<std::collections::HashMap<String, (Option<String>, std::time::Instant)>>;
+
+fn remote_handles() -> &'static HandleCache {
+    static CACHE: std::sync::OnceLock<HandleCache> = std::sync::OnceLock::new();
+    CACHE.get_or_init(Default::default)
+}
+
+/// The first `at://` handle in a DID document's `alsoKnownAs`, lowercased,
+/// if it is a valid handle.
+pub(super) fn claimed_handle(doc: &J) -> Option<String> {
+    let h = doc["alsoKnownAs"].as_array()?.iter().find_map(|v| v.as_str()?.strip_prefix("at://"))?;
+    let h = h.to_ascii_lowercase();
+    vlatproto::syntax::valid_handle(&h).then_some(h)
+}
+
+/// A DID elsewhere's verified handle (atproto's bidirectional check: the
+/// document claims the handle and the handle resolves to the DID), cached for
+/// ten minutes, answers and misses alike.
+async fn remote_handle(app: &App, did: &str) -> Option<String> {
+    if let Some((h, at)) = remote_handles().lock().ok()?.get(did) {
+        if at.elapsed() < REMOTE_HANDLE_TTL {
+            return h.clone();
+        }
+    }
+    let found = async {
+        let doc = tokio::time::timeout(REMOTE_HANDLE_TIMEOUT, super::proxy::resolve_did(app, did)).await.ok()?.ok()?;
+        let handle = claimed_handle(&doc)?;
+        let back = tokio::time::timeout(REMOTE_HANDLE_TIMEOUT, super::identity::resolve_external_handle(app, &handle))
+            .await
+            .ok()??;
+        (back == did).then_some(handle)
+    }
+    .await;
+    if let Ok(mut c) = remote_handles().lock() {
+        if c.len() >= REMOTE_HANDLE_CACHE_MAX {
+            c.retain(|_, (_, at)| at.elapsed() < REMOTE_HANDLE_TTL);
+            if c.len() >= REMOTE_HANDLE_CACHE_MAX {
+                c.clear();
+            }
+        }
+        c.insert(did.to_string(), (found.clone(), std::time::Instant::now()));
+    }
+    found
 }
 
 fn meta_space(group: &str) -> SpaceRef {
@@ -365,10 +425,15 @@ async fn get_group(State(app): AppState, Auth(creds): Auth, Query(q): Query<Grou
         let mut members = Vec::new();
         // whose confirmation the group has heard of (0032)
         let confirmed = view.writers_with_records(&members_space(&q.group)).await?;
-        for (rkey, v) in view.records_in(&members_space(&q.group), MEMBERSHIP).await?.into_iter().take(LIST_MAX) {
-            let did = record_key_to_did(&rkey);
-            let m = Membership::from_record(&v);
-            let handle = handle_of(&app, &did).await;
+        let rows: Vec<(String, Membership)> = view
+            .records_in(&members_space(&q.group), MEMBERSHIP)
+            .await?
+            .into_iter()
+            .take(LIST_MAX)
+            .map(|(rkey, v)| (record_key_to_did(&rkey), Membership::from_record(&v)))
+            .collect();
+        let dids: Vec<String> = rows.iter().map(|(d, _)| d.clone()).collect();
+        for ((did, m), handle) in rows.into_iter().zip(handles_of(&app, &dids).await) {
             let c = confirmed.contains(&did);
             members.push(
                 json!({"did": did, "handle": handle, "roles": m.roles, "createdAt": m.created_at, "confirmed": c}),
@@ -620,9 +685,9 @@ async fn list_join_requests(State(app): AppState, Auth(creds): Auth, Query(q): Q
     let limit = super::extract::limit_param(q.limit, 50, 1, 100)?;
     let mut out = join::list_join_requests(&app, &q.group, &held, limit, q.cursor.as_deref()).await?;
     if let Some(reqs) = out["requests"].as_array_mut() {
-        for r in reqs {
-            let did = r["member"].as_str().unwrap_or_default().to_string();
-            r["handle"] = json!(handle_of(&app, &did).await);
+        let dids: Vec<String> = reqs.iter().map(|r| r["member"].as_str().unwrap_or_default().to_string()).collect();
+        for (r, h) in reqs.iter_mut().zip(handles_of(&app, &dids).await) {
+            r["handle"] = json!(h);
         }
     }
     Ok(Json(out))
@@ -1213,6 +1278,15 @@ async fn create_inbox(State(app): AppState, Auth(creds): Auth) -> XResult<Json<J
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_did_documents_claimed_handle() {
+        let doc = json!({"alsoKnownAs": ["https://x.example", "at://Immber.Bsky.Social", "at://other.example"]});
+        assert_eq!(claimed_handle(&doc).as_deref(), Some("immber.bsky.social"));
+        assert_eq!(claimed_handle(&json!({"alsoKnownAs": ["at://not a handle"]})), None);
+        assert_eq!(claimed_handle(&json!({"alsoKnownAs": []})), None);
+        assert_eq!(claimed_handle(&json!({})), None);
+    }
 
     #[test]
     fn the_permission_sets_are_bundled() {

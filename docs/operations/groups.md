@@ -503,6 +503,11 @@ the account it's working as (the signed-in account, or one of its
   group's app passwords the same way; and a form to make an app password,
   which shows the password once.
 
+People are shown by handle: an account here by its own, an account on another
+server by the handle its DID document claims, once that handle resolves back
+to the same DID (atproto's two-way check; looked up a few at a time, kept ten
+minutes). Without a verified handle, the page shows the DID.
+
 The page is a session of the member, never of the group. Each change is
 made by the server as that member, through the same checks as a group
 session's writes: their roles as they stand at the write, the escalation
