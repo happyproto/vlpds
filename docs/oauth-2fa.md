@@ -131,7 +131,7 @@ to direct messages" when they include a chat scope.
 - title: Sign in on this server
   body: "The browser opens `/oauth/authorize`. A device cookie remembers accounts that signed in on that browser within 7 days, so the user can pick one without a password unless the client sends `prompt=login`. Otherwise the user enters a handle and password, then the second factor if one is on. Sign-up (`prompt=create`) goes through the same checks as `createAccount`."
 - title: Consent
-  body: "Public clients always show the consent screen. It lists each requested scope in plain words with a checkbox, so the user can untick what they don't want (the page needs no script). Scopes are grouped by NSID authority, so `app.bsky.feed.post` and `app.bsky.feed.like` sit together (see [The consent screen](#the-consent-screen)). `atproto` can't be unticked, and the server refuses a post without it. The token's scope is exactly what was left ticked, and `transition:chat.bsky` goes with `transition:generic` since the spec says it doesn't work without it. A confidential client's consent is remembered per account, and the user is asked again only for scopes it hasn't been granted."
+  body: "Public clients always show the consent screen. It lists each requested scope in plain words with a checkbox, so the user can untick what they don't want (the page needs no script). Scopes are grouped by NSID authority, so `app.bsky.feed.post` and `app.bsky.feed.like` sit together (see [The consent screen](#the-consent-screen)). `atproto` can't be unticked, and the server refuses a post without it. The token's scope is exactly what was left ticked, and `transition:chat.bsky` goes with `transition:generic` since the spec says it doesn't work without it. A confidential client's consent is remembered per account, and the user is asked again only for scopes it hasn't been granted. The operator can approve chosen confidential clients ahead of time (see [Auto-approved clients](#auto-approved-clients))."
 - title: Code exchange
   body: "The client posts the code, its PKCE verifier and a DPoP proof to `/oauth/token`. A code lives 5 min and works once, and reusing it revokes the session it created. A PKCE challenge seen in the last 24 h is refused."
 - title: Use and refresh
@@ -200,6 +200,29 @@ It's RFC 8693 token exchange at `/oauth/token` (grant type
 `clientId`, `name` and `sessionId`), and the account can end it on its own. Without the flag,
 `transition:delegate` is an unknown scope (left out of a grant, like any other) and the grant type
 is unsupported.
+
+### Auto-approved clients
+
+`--auto-consent-clients` lists confidential clients, by `client_id`, that the operator approves for
+every account: an app run by the same people as the server, say. A listed client gets no consent
+screen. It gets exactly the scopes it requests, as if the user had left every box ticked, and the
+grant is remembered as an approved one would be. So a returning user whose browser is still signed in
+goes straight back to the app with no page at all, when the client sends `login_hint` or
+`prompt=none`.
+
+Only the consent step is skipped:
+
+- **Sign-in still applies.** The password, the second factor (unless the browser is
+  [trusted](#trusted-browsers)), `prompt=login` and the account chooser all work as for any client.
+- **`prompt=consent` still shows the screen**, so a client can still ask the user to review it.
+- **Public clients always see the screen.** A loopback `client_id` is refused at startup. A listed
+  client whose metadata says `token_endpoint_auth_method: none` gets the screen, and a warning is
+  logged each time.
+- **The token is an ordinary OAuth token.** The list grants no access a consented token wouldn't
+  have.
+- **Users still see and revoke the session** on the account page and at `/oauth/account`.
+
+Startup fails on a list entry that isn't a valid discoverable `client_id`.
 
 ## Second factors
 
