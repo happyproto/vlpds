@@ -344,6 +344,55 @@ async fn remembered_consent_does_not_pass_between_members() {
     assert_eq!(location_params(&h).1["error"], "consent_required");
 }
 
+/// `--auto-consent-clients` never covers a group: a member signing a listed
+/// app in as the group still sees the consent screen, while the same app is
+/// approved at once for the member's own account.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listed_client_still_asks_a_group_for_consent() {
+    let (client_sk, jwk) = client_key();
+    let redirect = "https://app.example.com/callback";
+    let client_id = serve_metadata(|id| confidential_metadata(id, redirect, &jwk)).await;
+    let listed = vlpds::oauth::client::DiscoverableClientId::parse(&client_id, true).unwrap();
+    let s = TestServer::spawn_with(|c| {
+        c.spaces = true;
+        c.groups = true;
+        c.auto_consent_clients = vec![listed];
+    })
+    .await;
+    let alice = person(&s, "alice").await;
+    let g = create_group(&s, &alice.did).await;
+    let sv = srv(&s);
+    let key = DpopKey::new();
+    let flow = |extra: &[(&str, &str)]| {
+        let mut f = Flow::new(&client_id, redirect, "atproto transition:generic", &key)
+            .with("client_assertion_type", JWT_BEARER)
+            .with("client_assertion", &client_assertion(&client_sk, &client_id, &s.url));
+        for (k, v) in extra {
+            f = f.with(k, v);
+        }
+        f
+    };
+    let mut b = Browser::default();
+    let f = flow(&[("login_hint", &g.handle)]);
+    let ru = f.request_uri(&sv, &pkce(), "g").await;
+    let (_, _, html) = b.authorize(&sv, &f, &ru).await;
+    let (st, _, html) = b.sign_in(&sv, &ru, &csrf_of(&html), &alice.handle, PASSWORD).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(html.contains("acting for the group") && html.contains("Authorize access"), "{html}");
+    let f = flow(&[("login_hint", &g.handle), ("prompt", "none")]);
+    let ru = f.request_uri(&sv, &pkce(), "g2").await;
+    let (st, h, _) = b.authorize(&sv, &f, &ru).await;
+    assert_eq!(st, 303);
+    assert_eq!(location_params(&h).1["error"], "consent_required");
+
+    // alice's own account on the same browser: no page
+    let f = flow(&[("login_hint", &alice.handle)]);
+    let ru = f.request_uri(&sv, &pkce(), "a").await;
+    let (st, h, html) = b.authorize(&sv, &f, &ru).await;
+    assert_eq!(st, 303, "{html}");
+    assert!(location_params(&h).1.contains_key("code"), "{h:?}");
+}
+
 /// A session narrows as its member's roles do, at once; a refresh after the
 /// member is put out ends it.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

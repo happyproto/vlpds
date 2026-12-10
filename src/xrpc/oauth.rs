@@ -1004,10 +1004,10 @@ async fn consent_required(app: &App, flow: &Flow, did: &str) -> Result<bool, OAu
     if flow.req.params.prompt.as_deref() == Some("consent") || !flow.client.is_confidential() {
         return Ok(true);
     }
-    if auto {
+    let member = flow.req.member.as_deref();
+    if auto && member.is_none() {
         return Ok(false);
     }
-    let member = flow.req.member.as_deref();
     let Some(a) = store::get_authorization(app, did, member, &flow.client.id).await? else {
         return Ok(true);
     };

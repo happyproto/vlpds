@@ -291,6 +291,42 @@ async fn a_shared_session_is_never_first_party() {
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
+/// `--auto-consent-clients` doesn't reach a shared session: an app on the
+/// list gets what was shared with it, never first party.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_session_is_never_auto_approved() {
+    let (client_sk, jwk) = client_key();
+    let redirect = "https://app.example.com/callback";
+    let b_id = serve_metadata(|id| confidential_metadata(id, redirect, &jwk)).await;
+    let listed = vlpds::oauth::client::DiscoverableClientId::parse(&b_id, true).unwrap();
+    let s = spawn_with(|c| {
+        on(c);
+        c.auto_consent_clients = vec![listed];
+    })
+    .await;
+    let acct = create_account(&s, "autoshare").await;
+    let (ka, kb) = (DpopKey::new(), DpopKey::new());
+    let a = Flow::loopback(SHARER, &ka);
+    let b = Flow::new(&b_id, redirect, "atproto transition:generic", &kb);
+    let ta = grant(&s, &mut Browser::default(), &a, &acct).await;
+    let code = code_of(&share(&s, &a, &ta.access, &b_id, SAVES).await);
+    let assertion = client_assertion(&client_sk, &b_id, &s.base);
+    let pairs = [
+        ("grant_type", EXCHANGE),
+        ("client_id", b_id.as_str()),
+        ("subject_token", code.as_str()),
+        ("subject_token_type", CODE),
+        ("client_assertion_type", JWT_BEARER),
+        ("client_assertion", assertion.as_str()),
+    ];
+    let tb = tokens(&as_post(&s, b.key, "/oauth/token", &pairs).await);
+    assert_eq!(tb.scope, SAVES);
+    assert_eq!(create_post(&s, &kb, &tb.access, &acct.did, "com.example.save").await.status, 200);
+    assert_eq!(create_post(&s, &kb, &tb.access, &acct.did, "app.bsky.feed.post").await.status, 403);
+    let r = xrpc_dpop(&s, &kb, &tb.access, "GET", "vlpds.oauth.listSessions", None).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn off_by_default() {
     let s = spawn().await;

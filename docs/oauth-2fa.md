@@ -221,6 +221,10 @@ Only the consent step is skipped:
 - **The token is an ordinary OAuth token.** The list grants no access a consented token wouldn't
   have.
 - **Users still see and revoke the session** on the account page and at `/oauth/account`.
+- **Never for a group's session.** A member signing a listed app in as a group sees the screen
+  ([Signing in as a group](operations/groups.md#signing-in-as-a-group)).
+- **A shared session gets only what was shared.** A listed app that redeems a delegation code gets
+  the shared scope, as any app does ([Sharing access with another app](#sharing-access-with-another-app)).
 
 Startup fails on a list entry that isn't a valid discoverable `client_id`.
 
