@@ -225,6 +225,8 @@ Only the consent step is skipped:
   ([Signing in as a group](operations/groups.md#signing-in-as-a-group)).
 - **Never for a character.** An owner signing a listed app in as a character sees the screen
   ([Signing in to apps as a character](operations/controlled-accounts.md#signing-in-to-apps-as-a-character-oauth)).
+- **Sharing always asks.** A listed app that requests `transition:delegate` sees the screen every
+  time, so the user sees "Share with other apps" and can untick it.
 - **A shared session gets only what was shared.** A listed app that redeems a delegation code gets
   the shared scope, as any app does ([Sharing access with another app](#sharing-access-with-another-app)).
 
