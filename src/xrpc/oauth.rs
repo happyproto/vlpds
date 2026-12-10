@@ -1005,7 +1005,7 @@ async fn consent_required(app: &App, flow: &Flow, did: &str) -> Result<bool, OAu
         return Ok(true);
     }
     let member = flow.req.member.as_deref();
-    if auto && member.is_none() {
+    if auto && member.is_none() && flow.req.controller.is_none() {
         return Ok(false);
     }
     let Some(a) = store::get_authorization(app, did, member, &flow.client.id).await? else {
