@@ -925,6 +925,12 @@ struct Args {
     /// revoke-all or 2FA change ends every trust early.
     #[arg(long, env = "VLPDS_TRUSTED_DEVICE_DAYS", default_value_t = vlpds::xrpc::DEFAULT_TRUST_DAYS, value_parser = clap::value_parser!(u32).range(0..=365))]
     trusted_device_days: u32,
+    /// Confidential OAuth clients (client_id URLs, comma-separated) approved
+    /// without the consent screen, for the scopes they request. Sign-in and
+    /// the second factor still apply, `prompt=consent` still shows the
+    /// screen, and a listed client that turns up public gets it too.
+    #[arg(long, env = "VLPDS_AUTO_CONSENT_CLIENTS", value_delimiter = ',')]
+    auto_consent_clients: Vec<String>,
     /// Memory budget of the in-memory caches (verified tokens, proxy
     /// accounts and service JWTs, DID documents, lexicons, OAuth clients),
     /// split between them by weight (MiB). Default: 10% of the memory
@@ -955,6 +961,18 @@ fn url_did(v: &Option<String>) -> anyhow::Result<Option<(String, String)>> {
             Ok((u.to_string(), d.to_string()))
         })
         .transpose()
+}
+
+fn auto_consent_clients(args: &Args) -> anyhow::Result<Vec<vlpds::oauth::client::DiscoverableClientId>> {
+    args.auto_consent_clients
+        .iter()
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .map(|id| {
+            vlpds::oauth::client::DiscoverableClientId::parse(id, args.dev_mode)
+                .map_err(|e| anyhow::anyhow!("--auto-consent-clients: {}", e.description))
+        })
+        .collect()
 }
 
 fn mib(v: f64, min: usize) -> usize {
@@ -1772,6 +1790,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         rate_limit_bypass_key: args.rate_limit_bypass_key.clone(),
         mail_daily_budget: args.mail_daily_budget,
         trusted_device_days: args.trusted_device_days,
+        auto_consent_clients: auto_consent_clients(&args)?,
         cluster: Some(vlpds::cluster::ClusterConfig {
             node_id,
             addr: advertise_url,

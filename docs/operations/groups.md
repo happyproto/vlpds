@@ -128,6 +128,8 @@ recorded with it, and the token response says who with `member`.
   email, account deletion, preferences and the default AppView proxy all
   refuse it. `getServiceAuth` and `atproto-proxy` take a role holding the
   whole repo ([Speaking as the group elsewhere](#speaking-as-the-group-elsewhere)).
+- **Never auto-approved.** `--auto-consent-clients` doesn't reach a group's session: the member
+  always sees the consent screen, whatever the client.
 - **Making a group.** `prompt=create` with a scope that asks to act as a group
   (its meta or members space, `include:org.atgrp.authManage*` or
   `authModerate`, or an `org.atgrp` moderation method) shows a page with a

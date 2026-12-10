@@ -186,6 +186,9 @@ pub struct Config {
     pub mail_daily_budget: u32,
     /// How long "trust this browser" skips the second factor; 0: not offered.
     pub trusted_device_days: u32,
+    /// `--auto-consent-clients`: confidential clients approved without the
+    /// consent screen, for the scopes they request.
+    pub auto_consent_clients: Vec<crate::oauth::client::DiscoverableClientId>,
     /// How long a write waits for a lexicon resolution. None: off.
     pub resolve_lexicons: Option<Duration>,
     /// AT Protocol Spaces (`--spaces`; src/space). Their NSIDs are never
@@ -403,6 +406,7 @@ impl Default for Config {
             rate_limit_bypass_key: None,
             mail_daily_budget: crate::ratelimit::DEFAULT_MAIL_DAILY_BUDGET,
             trusted_device_days: crate::xrpc::DEFAULT_TRUST_DAYS,
+            auto_consent_clients: Vec::new(),
             resolve_lexicons: None,
             spaces: false,
             groups: false,

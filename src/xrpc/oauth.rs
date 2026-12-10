@@ -997,10 +997,18 @@ pub(super) async fn device_accounts(app: &App, d: &Device) -> Vec<(String, Strin
 /// A group's consent is its member's, for what their roles grant now: a
 /// role gained since asks again.
 async fn consent_required(app: &App, flow: &Flow, did: &str) -> Result<bool, OAuthError> {
+    let auto = app.config.auto_consent_clients.iter().any(|c| *c == *flow.client.id);
+    if auto && !flow.client.is_confidential() {
+        tracing::warn!(client_id = %flow.client.id, "--auto-consent-clients lists a public client: consent shown");
+    }
     if flow.req.params.prompt.as_deref() == Some("consent") || !flow.client.is_confidential() {
         return Ok(true);
     }
+    let shares = flow.req.params.scope.split(' ').any(|s| s == crate::oauth::scopes::DELEGATE_SCOPE);
     let member = flow.req.member.as_deref();
+    if auto && !shares && member.is_none() && flow.req.controller.is_none() {
+        return Ok(false);
+    }
     let Some(a) = store::get_authorization(app, did, member, &flow.client.id).await? else {
         return Ok(true);
     };
@@ -1211,7 +1219,7 @@ async fn authorize_act_as(State(app): AppState, headers: HeaderMap, body: AxByte
 }
 
 /// Approves directly when the user already granted these scopes to this
-/// confidential client.
+/// confidential client, or the operator lists it (`--auto-consent-clients`).
 async fn consent_step(app: &App, mut flow: Flow, did: &str) -> Response {
     let acct = match account_any(app, did).await {
         Ok(a) => a,
