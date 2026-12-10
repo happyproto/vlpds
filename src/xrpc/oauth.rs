@@ -1004,11 +1004,9 @@ async fn consent_required(app: &App, flow: &Flow, did: &str) -> Result<bool, OAu
     if flow.req.params.prompt.as_deref() == Some("consent") || !flow.client.is_confidential() {
         return Ok(true);
     }
-    if auto && flow.req.params.scope.split(' ').any(|s| s == crate::oauth::scopes::DELEGATE_SCOPE) {
-        return Ok(true);
-    }
+    let shares = flow.req.params.scope.split(' ').any(|s| s == crate::oauth::scopes::DELEGATE_SCOPE);
     let member = flow.req.member.as_deref();
-    if auto && member.is_none() && flow.req.controller.is_none() {
+    if auto && !shares && member.is_none() && flow.req.controller.is_none() {
         return Ok(false);
     }
     let Some(a) = store::get_authorization(app, did, member, &flow.client.id).await? else {

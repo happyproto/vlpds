@@ -327,10 +327,10 @@ async fn a_shared_session_is_never_auto_approved() {
     assert_eq!(r.status, 403, "{}", r.body);
 }
 
-/// A listed app asking for `transition:delegate` always gets the consent
-/// screen, so the user sees "Share with other apps".
+/// A listed app asking for `transition:delegate` gets the consent screen
+/// until the user approves it, so they see "Share with other apps" once.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn a_listed_client_asking_to_share_sees_the_consent_screen() {
+async fn a_listed_client_asking_to_share_sees_the_consent_screen_once() {
     let (client_sk, jwk) = client_key();
     let redirect = "https://app.example.com/callback";
     let id = serve_metadata(|id| {
@@ -366,22 +366,32 @@ async fn a_listed_client_asking_to_share_sees_the_consent_screen() {
     assert_eq!(st, 303, "{html}");
     assert!(location_params(&h).1.contains_key("code"), "{h:?}");
 
-    // with it: the screen, every time, prompt=none included
-    for _ in 0..2 {
-        let f = flow(SHARER, &[("login_hint", &acct.handle)]);
-        let ru = f.request_uri(&s, &pkce(), "d").await;
-        let (st, _, html) = b.authorize(&s, &f, &ru).await;
-        assert_eq!(st, 200, "{html}");
-        assert!(html.contains("Authorize access") && html.contains("Share with other apps"), "{html}");
-        let form = [("request_uri", ru.as_str()), ("csrf", &csrf_of(&html)), ("did", &acct.did), ("action", "allow")];
-        let (st, _, body) = b.post(&s, "/oauth/authorize/consent", &form).await;
-        assert_eq!(st, 303, "{body}");
-    }
-    let f = flow(SHARER, &[("prompt", "none")]);
+    // with it: the screen, then remembered
+    let f = flow(SHARER, &[("login_hint", &acct.handle), ("prompt", "none")]);
     let ru = f.request_uri(&s, &pkce(), "n").await;
     let (st, h, _) = b.authorize(&s, &f, &ru).await;
     assert_eq!(st, 303);
     assert_eq!(location_params(&h).1["error"], "consent_required");
+    let f = flow(SHARER, &[("login_hint", &acct.handle)]);
+    let ru = f.request_uri(&s, &pkce(), "d").await;
+    let (st, _, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(html.contains("Authorize access") && html.contains("Share with other apps"), "{html}");
+    let form = [("request_uri", ru.as_str()), ("csrf", &csrf_of(&html)), ("did", &acct.did), ("action", "allow")];
+    let (st, _, body) = b.post(&s, "/oauth/authorize/consent", &form).await;
+    assert_eq!(st, 303, "{body}");
+    let f = flow(SHARER, &[("login_hint", &acct.handle)]);
+    let ru = f.request_uri(&s, &pkce(), "d2").await;
+    let (st, h, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 303, "{html}");
+    assert!(location_params(&h).1.contains_key("code"), "{h:?}");
+
+    // prompt=consent still asks
+    let f = flow(SHARER, &[("login_hint", &acct.handle), ("prompt", "consent")]);
+    let ru = f.request_uri(&s, &pkce(), "c").await;
+    let (st, _, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200);
+    assert!(html.contains("Share with other apps"), "{html}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
