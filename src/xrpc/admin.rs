@@ -26,6 +26,7 @@ pub fn routes() -> Router<Arc<App>> {
         .route("/xrpc/com.atproto.admin.updateAccountEmail", post(update_account_email))
         .route("/xrpc/com.atproto.admin.updateAccountPassword", post(update_account_password))
         .route("/xrpc/com.atproto.admin.updateAccountSigningKey", post(update_account_signing_key))
+        .route("/xrpc/vlpds.admin.importSigningKey", post(import_signing_key))
         .route("/xrpc/com.atproto.admin.updateSubjectStatus", post(update_subject_status))
         .route("/xrpc/com.atproto.admin.getSubjectStatus", get(get_subject_status))
         .route("/xrpc/com.atproto.admin.deleteAccount", post(delete_account))
@@ -837,6 +838,56 @@ async fn update_account_signing_key(
     };
     let did_key = super::key_rotation::rotate(&app, &inp.did, key).await?;
     audited(did_key, source).await
+}
+
+/// A secp256k1 private key as 64 hex chars, wiped when dropped.
+struct PrivateKeyHex(zeroize::Zeroizing<String>);
+
+impl<'de> Deserialize<'de> for PrivateKeyHex {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        String::deserialize(d).map(|s| PrivateKeyHex(zeroize::Zeroizing::new(s)))
+    }
+}
+
+impl PrivateKeyHex {
+    fn keypair(&self) -> XResult<Keypair> {
+        let bad = || invalid_request("privateKey must be a secp256k1 private key as 64 hex chars");
+        let raw = zeroize::Zeroizing::new(hex::decode(self.0.trim()).map_err(|_| bad())?);
+        if raw.len() != 32 {
+            return Err(bad());
+        }
+        Keypair::from_bytes(&raw).map_err(|_| bad())
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ImportSigningKeyIn {
+    did: String,
+    private_key: PrivateKeyHex,
+    actor: Option<String>,
+}
+
+/// An account moving in with its own did:web keeps the signing key its DID
+/// document already names: the repo is re-signed with it as by
+/// updateAccountSigningKey.
+async fn import_signing_key(
+    State(app): AppState,
+    Auth(creds): Auth,
+    ClientIp(ip): ClientIp,
+    Json(inp): Json<ImportSigningKeyIn>,
+) -> XResult<Json<J>> {
+    require_admin(&creds)?;
+    let acct = app.account(&inp.did).await.map_err(|_| invalid_request(format!("Account not found: {}", inp.did)))?;
+    if acct.pending_signing_key.is_some() {
+        return Err(invalid_request("A signing key rotation is pending: finish it with updateAccountSigningKey"));
+    }
+    let key = inp.private_key.keypair()?;
+    let did_key = super::key_rotation::rotate(&app, &inp.did, key).await?;
+    let who = Who::of(&creds, inp.actor.as_deref(), ip);
+    let detail = json!({"publicKey": did_key, "source": "imported"});
+    audit(&app, &who, "account.signing_key", Some(&SubjectRef::account(&inp.did)), None, None, Some(detail)).await?;
+    Ok(Json(json!({"signingKey": did_key})))
 }
 
 #[derive(Deserialize)]
