@@ -153,6 +153,15 @@ async fn every_audited_admin_write_names_its_operator() {
                 assert_eq!(e[0]["subject"], account(&a.did));
                 assert_eq!(e[0]["detail"], json!({"publicKey": r["signingKey"], "source": "generated"}));
             }
+            "vlpds.admin.importSigningKey" => {
+                let key = Keypair::generate();
+                let hex = hex::encode(&*key.to_bytes());
+                secrets.push(hex.clone());
+                let body = json!({"did": a.did, "privateKey": hex});
+                let (_, e) = audited(&s, "account.signing_key", 1, "admin", post(&s, nsid, body)).await;
+                assert_eq!(e[0]["subject"], account(&a.did));
+                assert_eq!(e[0]["detail"], json!({"publicKey": key.did_key(), "source": "imported"}));
+            }
             "com.atproto.admin.updateSubjectStatus" => {
                 let subject = json!({"$type": "com.atproto.admin.defs#repoRef", "did": a.did});
                 for (attr, applied, action) in [
