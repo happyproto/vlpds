@@ -985,6 +985,8 @@ pub struct CheckEmail<'a> {
     pub changing: bool,
     /// Confirmed already (its link): a Continue button.
     pub confirmed: bool,
+    /// The code as typed, kept for another try (a full sign-up cap).
+    pub code: &'a str,
 }
 
 pub fn check_email(br: &Brand, f: &CheckEmail) -> String {
@@ -1044,15 +1046,16 @@ pub fn check_email(br: &Brand, f: &CheckEmail) -> String {
     }
     // not `required`: Confirm with no code carries on once the mailed link
     // confirmed it in another browser
-    b.push_str(
+    b.push_str(&format!(
         "<label for=\"code\">Code</label>\
-<input type=\"text\" id=\"code\" name=\"code\" class=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"9\" spellcheck=\"false\" autofocus>\
+<input type=\"text\" id=\"code\" name=\"code\" class=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"9\" spellcheck=\"false\" value=\"{}\" autofocus>\
 <p class=\"hint\">The email also has a link that confirms with one click, on any device. If you open it somewhere else, come back here and choose Confirm.</p>\
 <div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"confirm\">Confirm</button></div>\
 <div class=\"alt\">No email? Check your spam folder, or:<div class=\"links2\">\
 <button type=\"submit\" class=\"link\" name=\"action\" value=\"resend\">Resend code</button>\
 <button type=\"submit\" class=\"link\" name=\"action\" value=\"change\">Use a different email</button></div></div></form>",
-    );
+        e(f.code)
+    ));
     page(br, title, &b)
 }
 
@@ -2007,6 +2010,7 @@ pub(crate) mod tests {
             notice: None,
             changing: false,
             confirmed: false,
+            code: "",
         };
         let app = [String::from("https://skyline.example.com")];
         let pages = [

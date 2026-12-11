@@ -3048,11 +3048,12 @@ struct EmailPage<'a> {
     error: Option<&'a str>,
     changing: bool,
     status: StatusCode,
+    code: &'a str,
 }
 
 impl Default for EmailPage<'_> {
     fn default() -> Self {
-        EmailPage { notice: None, error: None, changing: false, status: StatusCode::OK }
+        EmailPage { notice: None, error: None, changing: false, status: StatusCode::OK, code: "" }
     }
 }
 
@@ -3085,6 +3086,7 @@ async fn check_email_page(
             notice: o.notice,
             changing: o.changing,
             confirmed: p.confirmed_at.is_some(),
+            code: o.code,
         },
     );
     // Confirm can end in the redirect back to the app
@@ -3205,7 +3207,12 @@ async fn signup_email_post(
             check_email_page(&app, &device, &held.p, bad(&ps::wrong_code(left))).await
         }
         Ok((Confirmed::Capped, held)) => {
-            let o = EmailPage { error: Some(ps::CAPPED), status: StatusCode::TOO_MANY_REQUESTS, ..Default::default() };
+            let o = EmailPage {
+                error: Some(ps::CAPPED),
+                status: StatusCode::TOO_MANY_REQUESTS,
+                code,
+                ..Default::default()
+            };
             check_email_page(&app, &device, &held.p, o).await
         }
         Ok((Confirmed::Locked, _)) => error_page(&app, StatusCode::BAD_REQUEST, "Sign-up cancelled", ps::LOCKED),

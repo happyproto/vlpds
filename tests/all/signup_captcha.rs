@@ -359,6 +359,7 @@ async fn the_mailed_link_confirms_a_captcha_sign_up_and_waits_on_the_caps() {
     let (st, _, html) = crate::email_confirm::post_check(&s, &mut b, &did, &html, &pairs).await;
     assert_eq!(st, 429, "{html}");
     assert!(html.contains("try the same code again later today"), "{html}");
+    assert!(html.contains(&format!("value=\"{code}\"")), "the code is kept: {html}");
 
     set_limits(&s, 1, json!({"signup-cluster-hour": {"points": 50}})).await;
     let (st, _, done) = phone.post(&s, "/oauth/sign-up/confirm", &[("id", &did), ("t", &t)]).await;
