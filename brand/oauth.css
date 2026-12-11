@@ -260,8 +260,8 @@
   }
 }
 
-/* HappyProto's pages in HappyUI. The OAuth pages are body > main; the
-   account app is #root and keeps its own look until HAP-735. */
+/* HappyProto's OAuth pages in HappyUI. Every rule is scoped to body > main,
+   which only the OAuth pages have; account.css styles the account app. */
 
 body:has(> main) {
   min-height: 100vh;
