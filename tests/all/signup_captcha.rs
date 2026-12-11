@@ -217,7 +217,7 @@ async fn the_oauth_sign_up_page_shows_the_widget_and_checks_it() {
     assert_eq!(st, 200, "{html}");
     assert!(
         html.contains(&format!(
-            "<div class=\"captcha\"><div class=\"cf-turnstile\" data-sitekey=\"{SITE_KEY}\"></div>"
+            "<div class=\"captcha\"><div class=\"cf-turnstile\" data-sitekey=\"{SITE_KEY}\" data-theme=\"auto\" data-size=\"flexible\"></div>"
         )),
         "{html}"
     );

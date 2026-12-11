@@ -60,6 +60,15 @@ impl Provider {
         }
     }
 
+    /// The widget follows the page's colour scheme and fills its slot's
+    /// width (hCaptcha has neither).
+    pub fn widget_attrs(self) -> &'static str {
+        match self {
+            Provider::Turnstile => " data-theme=\"auto\" data-size=\"flexible\"",
+            Provider::Hcaptcha => "",
+        }
+    }
+
     /// The form field the widget fills with its token.
     pub fn response_field(self) -> &'static str {
         match self {
