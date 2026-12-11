@@ -80,7 +80,7 @@ color is too dark for dark mode.
 |---|---|---|---|---|---|
 | OAuth sign-in, consent and connected apps | header | header | yes | yes | under the card |
 | Landing, account, sign-up and /migrate | header and title | header | yes | yes | under the page |
-| Email | footer and logo text | header and footer | | handles | footer |
+| Email | header, footer and logo text | header | | handles | footer |
 | describeServer | | | | | terms and privacy |
 | Operator console and /docs | vlpds | vlpds | vlpds | vlpds | |
 
