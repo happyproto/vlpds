@@ -387,4 +387,3 @@ async fn a_passkey_sign_up_checks_its_captcha_once_at_the_first_step() {
     assert_eq!(location_params(&h).0, "/oauth/sign-up/email");
     assert_eq!(calls.lock().len(), 1);
 }
-
