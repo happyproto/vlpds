@@ -1,5 +1,6 @@
 import { useState, type FormEvent, type ReactNode } from 'react'
 import { BrandFooter, CopyText, ErrorNotice, Field, Loading, Notice, Spinner, Topbar } from '../../components/ui'
+import { serverName } from '../../lib/brand'
 import { fmtTime } from '../../lib/format'
 import { elsewhereOutcome, elsewhereUrl, joinPath, leavePath, NOTICE_KINDS, type LinkPeek, type LinkState } from '../../lib/groups'
 import { useAction, useLoad, useSession } from '../../lib/hooks'
@@ -47,7 +48,7 @@ function Elsewhere({ to, label }: { to: Parameters<typeof elsewhereUrl>[1]; labe
     const r = await fetch(`/oauth/owner/where?identifier=${encodeURIComponent(who)}`, { credentials: 'omit' })
     const w = r.ok ? await r.json() : {}
     if (!w.host) {
-      setErr(`We can't find @${who} on another server. If your account is on ${location.hostname}, sign in here instead.`)
+      setErr(`We can't find @${who} on another server. If your account is on ${serverName}, sign in here instead.`)
       return
     }
     location.assign(elsewhereUrl(who, to))
@@ -141,7 +142,6 @@ export function JoinLanding({ group, code, signIn }: { group: string; code: stri
   const p = peek.data
   const g = p.group
   const name = g.displayName ?? `@${g.handle}`
-  const host = location.hostname
   // someone on another server, back from signing in there (or turned back before it)
   const v = s ? undefined : p.viewer
   const outcome = s ? undefined : elsewhereOutcome(q)
@@ -155,7 +155,7 @@ export function JoinLanding({ group, code, signIn }: { group: string; code: stri
     <Card>
       <h1>{inGroup ? name : p.state === 'live' ? `Join ${name}` : g.displayName ? name : 'A group'}</h1>
       <p className="sub">
-        @{g.handle} · {g.public ? 'public' : 'private'} group on {host}
+        @{g.handle} · {g.public ? 'public' : 'private'} group on {serverName}
       </p>
       {g.description && <p style={{ whiteSpace: 'pre-wrap' }}>{g.description}</p>}
       {outcome && !said && !(inGroup && outcome.kind === 'ok') && <Notice kind={outcome.kind}>{outcome.text}</Notice>}
@@ -208,10 +208,10 @@ export function JoinLanding({ group, code, signIn }: { group: string; code: stri
             <>
               <JoinStart group={group} code={code} onHere={() => setSigningIn(true)} />
               <p className="small muted">
-                Use the account you already have, wherever it is. You sign in at your own server, which tells {host} who you are and saves the record on your side that says you joined. Nothing else is shared, and the sign-in ends once you're in.
+                Use the account you already have, wherever it is. You sign in at your own server, which tells {serverName} who you are and saves the record on your side that says you joined. Nothing else is shared, and the sign-in ends once you're in.
               </p>
               <p className="small muted">
-                No account anywhere yet? <Link to={`/account/signup?next=${encodeURIComponent(joinPath(group, code))}`}>Create one on {host}</Link>.
+                No account anywhere yet? <Link to={`/account/signup?next=${encodeURIComponent(joinPath(group, code))}`}>Create one on {serverName}</Link>.
               </p>
               <p className="small muted">
                 You can also ask to join from your own server's app, by the group's handle @{g.handle} or its DID <CopyText text={g.did} />
@@ -240,7 +240,7 @@ export function LeavePage({ group }: { group: string }) {
     <Card>
       <h1>Leave {name}</h1>
       <p className="sub">
-        {handle ? `@${handle} · ` : ''}group on {location.hostname}
+        {handle ? `@${handle} · ` : ''}group on {serverName}
       </p>
       {outcome && <Notice kind={outcome.kind}>{outcome.text}</Notice>}
       {!done &&
