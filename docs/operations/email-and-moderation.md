@@ -231,7 +231,8 @@ waits on its email:
   `deletionScheduledAt`), and the mail says so. Unconfirmed by then, the move is cancelled: the
   scheduled-deletion sweep deletes the account, which frees its handle and blobs, even without
   `--delete-after`. `vlpds_scheduled_deletion_accounts_total{result="unconfirmed"}` counts these,
-  logged as "a move-in never confirmed its email". Confirming clears the `deleteAfter`.
+  logged as "a move-in never confirmed its email". Confirming clears the `deleteAfter`. Until
+  then, deactivateAccount can only bring the deadline closer, never clear or extend it.
 - Until it's confirmed, the address holds no claim: a sign-up or another move-in may take it. If one
   does, confirmEmail answers 400 `InvalidRequest` ("already in use"), and the account sets another
   address with updateEmail and confirms that one.
