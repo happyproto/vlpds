@@ -655,6 +655,12 @@ async fn a_captcha_move_in_waits_on_its_email_to_activate() {
     let r = m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await;
     r.err(400, "EmailConfirmationRequired");
     assert_eq!(m.activated(&auth).await, json!(false));
+    // deactivated meanwhile: no writes, nothing served
+    let post = json!({"$type": "app.bsky.feed.post", "text": "hi", "createdAt": "2026-12-11T00:00:00Z"});
+    let probe = json!({"repo": alice.did, "collection": "app.bsky.feed.post", "record": post});
+    m.new.xrpc.post("com.atproto.repo.createRecord", &probe, &auth).await.err(401, "AccountDeactivated");
+    let q = [("did", alice.did.as_str())];
+    m.new.xrpc.get("com.atproto.sync.getLatestCommit", &q, &Auth::None).await.err(400, "RepoDeactivated");
 
     // the mailed token confirms the address and finishes the move
     let token = m.mail_token(&email, "confirm_email").await;
