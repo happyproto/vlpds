@@ -794,6 +794,29 @@ struct Args {
     /// before.
     #[arg(long, env = "VLPDS_REQUIRE_EMAIL_CONFIRMATION")]
     require_email_confirmation: bool,
+    /// A CAPTCHA on the OAuth sign-up page and vlpds.account.startSignup.
+    /// There a passed one stands in for an invite code, and without an
+    /// invite code one is needed; createAccount and migrations keep
+    /// --invite-required as it is. The token is checked with the provider
+    /// before the sign-up is held or mailed, and a provider that can't be
+    /// reached refuses it. Needs --require-email-confirmation,
+    /// --captcha-site-key and --captcha-secret(-file).
+    #[arg(long, env = "VLPDS_SIGNUP_CAPTCHA", requires_all = ["captcha_site_key", "require_email_confirmation"])]
+    signup_captcha: Option<vlpds::captcha::Provider>,
+    /// The CAPTCHA widget's site key (public).
+    #[arg(long, env = "VLPDS_CAPTCHA_SITE_KEY", requires = "signup_captcha")]
+    captcha_site_key: Option<String>,
+    /// The CAPTCHA widget's secret key, for siteverify.
+    #[arg(long, env = "VLPDS_CAPTCHA_SECRET", hide_env_values = true, requires = "signup_captcha")]
+    captcha_secret: Option<String>,
+    /// The hostnames the widget may be solved on (comma-separated), checked
+    /// against siteverify's answer: this server's and any site that signs
+    /// up through vlpds.account.startSignup. Empty: any.
+    #[arg(long, env = "VLPDS_CAPTCHA_HOSTNAMES", value_delimiter = ',', requires = "signup_captcha")]
+    captcha_hostnames: Vec<String>,
+    /// File holding --captcha-secret.
+    #[arg(long, env = "VLPDS_CAPTCHA_SECRET_FILE", conflicts_with = "captcha_secret", requires = "signup_captcha")]
+    captcha_secret_file: Option<std::path::PathBuf>,
     /// Controlled accounts: accounts with controller DIDs instead of a
     /// password and an email, created and driven by their controllers
     /// (docs/controlled-accounts.md).
@@ -978,6 +1001,14 @@ fn auto_consent_clients(args: &Args) -> anyhow::Result<Vec<vlpds::oauth::client:
                 .map_err(|e| anyhow::anyhow!("--auto-consent-clients: {}", e.description))
         })
         .collect()
+}
+
+fn signup_captcha(args: &Args) -> anyhow::Result<Option<std::sync::Arc<vlpds::captcha::Captcha>>> {
+    let Some(provider) = args.signup_captcha else { return Ok(None) };
+    let site_key = args.captcha_site_key.as_deref().unwrap_or_default();
+    let secret = args.captcha_secret.as_deref().unwrap_or_default();
+    let c = vlpds::captcha::Captcha::new(provider, site_key, secret)?.with_hostnames(&args.captcha_hostnames);
+    Ok(Some(std::sync::Arc::new(c)))
 }
 
 fn mib(v: f64, min: usize) -> usize {
@@ -1260,6 +1291,7 @@ fn read_secret_files(args: &mut Args) -> anyhow::Result<()> {
         &mut args.moderation_email_api_token,
     )?;
     resolve("rate-limit-bypass-key-file", &args.rate_limit_bypass_key_file, &mut args.rate_limit_bypass_key)?;
+    resolve("captcha-secret-file", &args.captcha_secret_file, &mut args.captcha_secret)?;
     resolve("vault-approle-role-id-file", &args.vault_approle_role_id_file, &mut args.vault_approle_role_id)?;
     if let Some(p) = &args.s3_access_key_file {
         args.s3_access_key = read("s3-access-key-file", p)?;
@@ -1291,6 +1323,7 @@ fn effective_secret(a: &Args, id: &str) -> Option<String> {
         "plc_rotation_key" => one(&a.plc_rotation_key),
         "plc_rotation_key_old" => many(&a.plc_rotation_key_old),
         "rate_limit_bypass_key" => one(&a.rate_limit_bypass_key),
+        "captcha_secret" => one(&a.captcha_secret),
         _ => None,
     }
 }
@@ -1745,6 +1778,7 @@ async fn run(args: Args) -> anyhow::Result<()> {
         signup_recovery_key: args.signup_recovery_key,
         oauth_delegation: args.oauth_delegation,
         require_email_confirmation: args.require_email_confirmation,
+        signup_captcha: signup_captcha(&args)?,
         controlled_accounts: args.controlled_accounts,
         controlled_accounts_per_controller: args.controlled_accounts_per_controller,
         app_directory: args.app_directory.clone().filter(|d| !d.trim().is_empty()),
@@ -1985,6 +2019,18 @@ mod tests {
         let a = Args::try_parse_from(["vlpds", "--brand-name", "New", "--primary-color", "#abcdef"]).unwrap();
         assert_eq!(a.brand_name.as_deref(), Some("New"));
         assert!(Args::try_parse_from(["vlpds", "--brand-name", "a", "--email-brand-name", "b"]).is_err());
+    }
+
+    #[test]
+    fn signup_captcha_needs_its_keys_and_email_confirmation() {
+        let base = ["vlpds", "--signup-captcha", "turnstile"];
+        assert!(Args::try_parse_from(base).is_err());
+        let site = ["--captcha-site-key", "site"];
+        assert!(Args::try_parse_from([&base[..], &site[..]].concat()).is_err());
+        let a = Args::try_parse_from([&base[..], &site[..], &["--require-email-confirmation"]].concat()).unwrap();
+        assert_eq!(a.signup_captcha, Some(vlpds::captcha::Provider::Turnstile));
+        assert!(Args::try_parse_from(["vlpds", "--captcha-site-key", "site"]).is_err());
+        assert!(Args::try_parse_from(["vlpds", "--signup-captcha", "recaptcha"]).is_err());
     }
 
     /// clap can't see the light color's env fallbacks, so the dark color must

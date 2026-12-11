@@ -473,9 +473,42 @@ limit!(
     20
 );
 
+// --signup-captcha: a passed CAPTCHA stands in for an invite, so these
+// bound how many such sign-ups the whole cluster takes ([`mail_budget`]'s
+// counters, one object each).
+limit!(
+    SIGNUP_CLUSTER_HOUR,
+    54,
+    "signup-cluster-hour",
+    Cluster,
+    "sign-ups let in by a CAPTCHA in place of an invite (--signup-captcha), the whole cluster",
+    HOUR,
+    50
+);
+limit!(
+    SIGNUP_CLUSTER_DAY,
+    55,
+    "signup-cluster-day",
+    Cluster,
+    "sign-ups let in by a CAPTCHA in place of an invite (--signup-captcha), the whole cluster",
+    DAY,
+    200
+);
+
+// --groups: each group is an account, with its spaces and records.
+limit!(
+    GROUP_CREATE_ACCOUNT_DAY,
+    56,
+    "group-create-account-day",
+    Did,
+    "groups one account founds (vlpds.groups.createGroup, the OAuth create-group page); the operator's vlpds.admin.createGroup is exempt",
+    DAY,
+    3
+);
+
 pub const DEFAULT_MAIL_DAILY_BUDGET: u32 = 900;
 
-pub const BUILTIN: [&Limit; 54] = [
+pub const BUILTIN: [&Limit; 57] = [
     &GLOBAL_IP,
     &GET_REPO,
     &CREATE_SESSION_DAY,
@@ -530,6 +563,9 @@ pub const BUILTIN: [&Limit; 54] = [
     &SIGNUP_PENDING_IP,
     &SIGNUP_MAIL_ADDRESS,
     &GROUP_INVITE_MAIL,
+    &SIGNUP_CLUSTER_HOUR,
+    &SIGNUP_CLUSTER_DAY,
+    &GROUP_CREATE_ACCOUNT_DAY,
 ];
 
 /// A confidential client's backend calls these for all of its users from
@@ -1138,6 +1174,8 @@ pub struct Limiter {
     pub mail_daily_budget: u32,
     pub mail_budget: mail_budget::Budget,
     mail_budget_started: std::sync::atomic::AtomicBool,
+    /// `signup-cluster-hour` and `signup-cluster-day`.
+    pub signup_budgets: [mail_budget::Budget; 2],
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1182,8 +1220,12 @@ impl Limiter {
             rejections: Rejections::default(),
             runtime: runtime::Runtime::default(),
             mail_daily_budget: cfg.mail_daily_budget,
-            mail_budget: mail_budget::Budget::default(),
+            mail_budget: mail_budget::Budget::new(mail_budget::MAIL),
             mail_budget_started: Default::default(),
+            signup_budgets: [
+                mail_budget::Budget::new(mail_budget::SIGNUP_HOUR),
+                mail_budget::Budget::new(mail_budget::SIGNUP_DAY),
+            ],
         }
     }
 
@@ -1207,13 +1249,15 @@ impl Limiter {
         let policy = self.policy();
         let st = self.runtime.status();
         let mut top = self.counters.top(&policy, top, now);
-        let spec = policy.builtin(&MAIL_CLUSTER_DAY);
-        if let Some(used) = self.mail_budget.last().map(|s| s.used_in(spec.window_ms, now)).filter(|u| *u > 0) {
-            let reset_ms = mail_budget::window_start(spec.window_ms, now) + spec.window_ms;
-            top.insert(
-                spec.name.to_string(),
-                vec![Consumer { key: CLUSTER_KEY.into(), used, limit: Some(spec.points), reset_ms }],
-            );
+        for (l, budget) in self.cluster_budgets() {
+            let spec = policy.builtin(l);
+            if let Some(used) = budget.last().map(|s| s.used_in(spec.window_ms, now)).filter(|u| *u > 0) {
+                let reset_ms = mail_budget::window_start(spec.window_ms, now) + spec.window_ms;
+                top.insert(
+                    spec.name.to_string(),
+                    vec![Consumer { key: CLUSTER_KEY.into(), used, limit: Some(spec.points), reset_ms }],
+                );
+            }
         }
         NodeSnapshot {
             node: node.to_string(),
@@ -1296,6 +1340,51 @@ impl Limiter {
 }
 
 impl Limiter {
+    pub(crate) fn signups_capped(&self) -> bool {
+        self.cfg.signup_captcha.is_some()
+    }
+
+    fn cluster_budgets(&self) -> [(&'static Limit, &mail_budget::Budget); 3] {
+        let [hour, day] = &self.signup_budgets;
+        [(&MAIL_CLUSTER_DAY, &self.mail_budget), (&SIGNUP_CLUSTER_HOUR, hour), (&SIGNUP_CLUSTER_DAY, day)]
+    }
+
+    /// A sign-up let in by a CAPTCHA spends `signup-cluster-hour`, then
+    /// `signup-cluster-day`, counted in the bucket like `mail-cluster-day`.
+    /// No override or bypass applies. A store error lets it through
+    /// (counted, logged): the CAPTCHA and `signup-pending-ip` still stand.
+    pub async fn consume_cluster_signup(
+        &self,
+        store: &vlsync_store::store::Store,
+        route: &str,
+    ) -> Result<(), XrpcError> {
+        let policy = self.policy();
+        if !self.enabled_by_flag || !policy.enabled {
+            return Ok(());
+        }
+        let now = now_ms();
+        let [hour, day] = &self.signup_budgets;
+        for (l, budget) in [(&SIGNUP_CLUSTER_HOUR, hour), (&SIGNUP_CLUSTER_DAY, day)] {
+            let spec = policy.builtin(l);
+            if !spec.enabled {
+                continue;
+            }
+            match budget.spend(store, spec.points, spec.window_ms, now).await {
+                Ok(mail_budget::Spend::Spent(_)) => {}
+                Ok(mail_budget::Spend::Exhausted(_)) => {
+                    self.rejections.record(&spec.name, route, now);
+                    crate::metrics::RATE_LIMITED.inc();
+                    return Err(exceeded_error());
+                }
+                Err(e) => {
+                    crate::metrics::SIGNUP_CLUSTER_BUDGET_ERRORS.inc();
+                    tracing::warn!("{} unavailable, signing up without spending it: {e}", spec.name);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Sets the gauges from the budget object as last read.
     pub(crate) fn publish_mail_budget(&self) {
         let policy = self.policy();
