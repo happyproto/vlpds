@@ -845,6 +845,41 @@ pub(crate) mod tests {
         crate::oauth::ui::tests::dump_branded(&b, dir);
     }
 
+    /// `VLPDS_HAPPYPROTO_DUMP=<dir>` writes HappyProto's brand (brand/ at the
+    /// repo root) and its OAuth pages, for `brand/qa.sh`.
+    #[test]
+    fn dump_happyproto() {
+        let Ok(dir) = std::env::var("VLPDS_HAPPYPROTO_DUMP") else { return };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("brand");
+        let mut css = std::fs::read(root.join("oauth.css")).unwrap();
+        if let Ok(account) = std::fs::read(root.join("account.css")) {
+            css.extend(account);
+        }
+        let b = Brand::new(
+            Parts {
+                name: Some("HappyProto".into()),
+                logo: Some(std::fs::read(root.join("logo.png")).unwrap()),
+                favicon: Some(std::fs::read(root.join("favicon.png")).unwrap()),
+                primary_color: Some("#042e3a".into()),
+                primary_color_dark: Some("#2fcdfb".into()),
+                home_url: Some("https://happyproto.at".into()),
+                support_url: Some("mailto:support@happyproto.at".into()),
+                terms_of_service_url: Some("https://happyproto.at/terms".into()),
+                privacy_policy_url: Some("https://happyproto.at/privacy".into()),
+                css: Some(css),
+            },
+            "https://pds.happyproto.at",
+        )
+        .unwrap();
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir.join("brand")).unwrap();
+        std::fs::write(dir.join("brand/head.txt"), b.spa_head()).unwrap();
+        std::fs::write(dir.join("brand/brand.css"), b.spa_css().unwrap()).unwrap();
+        std::fs::write(dir.join("brand/logo"), &b.logo.as_ref().unwrap().bytes).unwrap();
+        std::fs::write(dir.join("brand/favicon"), &b.favicon.as_ref().unwrap().bytes).unwrap();
+        crate::oauth::ui::tests::dump_happyproto(&b, dir);
+    }
+
     /// The made-up brand the screenshots use.
     pub(crate) fn sample_parts(root: &std::path::Path) -> Parts {
         Parts {

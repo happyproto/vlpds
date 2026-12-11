@@ -1887,4 +1887,101 @@ pub(crate) mod tests {
             std::fs::write(dir.join(format!("{name}.html")), html).unwrap();
         }
     }
+
+    /// HappyProto's theme on every OAuth page it styles, each with the CSP
+    /// the server sends with it, for `brand/qa.sh`.
+    pub(crate) fn dump_happyproto(br: &Brand, dir: &std::path::Path) {
+        let client_id = "https://skyline.example.com/oauth/client-metadata.json";
+        let ctx = Ctx { request_uri: "urn:x", csrf: "c", client_id, loopback: false, server_name: "HappyProto" };
+        let form = |error, second| LoginForm {
+            action: "/oauth/authorize/sign-in",
+            identifier: "alice.hpy.camp",
+            error,
+            second,
+            passkey: None,
+            providers: &[],
+            step_up: None,
+            owner_hint: false,
+            owner_note: "",
+        };
+        let second = |email_hint| Second {
+            email_hint,
+            totp: email_hint.is_none(),
+            trust_days: 30,
+            passkey: None,
+            flagged: false,
+        };
+        let mut signin = form(None, None);
+        signin.identifier = "";
+        signin.passkey = Some(PasskeyUi { challenge: "abc", rp_id: "pds.happyproto.at", allow: "[]" });
+        let scope = "atproto transition:generic transition:chat.bsky account:email repo:app.bsky.feed.post repo:app.bsky.feed.like blob:image/*";
+        let rows = rollup::rows(&Request { scope, sets: &[], client_id, loopback: false, names: None });
+        let signup_form = |error| SignupForm {
+            handle: "alice",
+            domain: "hpy.camp",
+            domains: &[],
+            email: "alice@example.com",
+            invite_code: "",
+            invite_required: true,
+            error,
+        };
+        let check = CheckEmail {
+            action: "/oauth/authorize/confirm",
+            hidden: String::new(),
+            client: Some((client_id, false)),
+            server_name: "HappyProto",
+            email: "alice@example.com",
+            handle: "alice.hpy.camp",
+            sent: true,
+            error: None,
+            notice: None,
+            changing: false,
+            confirmed: false,
+        };
+        let app = [String::from("https://skyline.example.com")];
+        let pages = [
+            ("signin", login(br, Some(&ctx), &signin, ""), csp_login(br, &[], false)),
+            (
+                "signin-error",
+                login(br, Some(&ctx), &form(Some("Wrong handle or password."), None), ""),
+                csp_login(br, &[], false),
+            ),
+            (
+                "code-email",
+                login(br, Some(&ctx), &form(None, Some(second(Some("a***@example.com")))), ""),
+                csp_login(br, &[], false),
+            ),
+            ("code-totp", login(br, Some(&ctx), &form(None, Some(second(None))), ""), csp_login(br, &[], false)),
+            (
+                "chooser",
+                chooser(
+                    br,
+                    &ctx,
+                    &[
+                        ("did:plc:abc123".into(), "alice.hpy.camp".into()),
+                        ("did:plc:def456".into(), "bob.hpy.camp".into()),
+                    ],
+                ),
+                csp(br, &[]),
+            ),
+            ("consent", consent(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None, None, &rows), csp(br, &app)),
+            ("signup", signup(br, &ctx, &signup_form(None)), csp_signup(br, &[])),
+            ("signup-error", signup(br, &ctx, &signup_form(Some("That handle is taken."))), csp_signup(br, &[])),
+            ("check-email", check_email(br, &check), csp(br, &[])),
+            (
+                "recovery-key",
+                recovery_key(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None),
+                csp_recovery_key(br, &[]),
+            ),
+            (
+                "error",
+                error(br, "Something went wrong", "This sign-in link has expired. Go back to the app and try again."),
+                csp(br, &[]),
+            ),
+        ];
+        for (name, html, policy) in pages {
+            std::fs::write(dir.join(format!("{name}.html")), html).unwrap();
+            std::fs::write(dir.join(format!("{name}.csp")), policy).unwrap();
+        }
+    }
 }
