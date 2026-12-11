@@ -1,0 +1,374 @@
+//! `--signup-captcha` (src/captcha.rs): on the OAuth sign-up page and
+//! vlpds.account.startSignup a passed CAPTCHA stands in for an invite code,
+//! checked with siteverify (here a stand-in) before anything is held or
+//! mailed, and refused when the provider can't say. createAccount and
+//! migrations keep the invite rule. The sign-ups it lets in spend the
+//! cluster's `signup-cluster-*` caps; groups one person founds spend
+//! `group-create-account-day`.
+
+use crate::common::{Auth, TestServer};
+use crate::oauth::*;
+use object_store::ObjectStoreExt;
+use parking_lot::Mutex;
+use serde_json::{json, Value as J};
+use std::collections::HashMap;
+use std::sync::Arc;
+use vlpds::captcha::{Captcha, Provider};
+
+const SITE_KEY: &str = "0x4AAAAAAGrBADji-lUrcGhC";
+const SECRET: &str = "1x0000000000000000000000000000000AA";
+
+/// A siteverify stand-in: token `pass` passes, `down` gets a 500, `ours`
+/// a refused secret, anything else fails. Records each call's form.
+async fn siteverify() -> (String, Arc<Mutex<Vec<HashMap<String, String>>>>) {
+    use axum::extract::State;
+    let calls: Arc<Mutex<Vec<HashMap<String, String>>>> = Default::default();
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/siteverify", l.local_addr().unwrap());
+    let router = axum::Router::new()
+        .route(
+            "/siteverify",
+            axum::routing::post(
+                |State(calls): State<Arc<Mutex<Vec<HashMap<String, String>>>>>,
+                 axum::Form(f): axum::Form<HashMap<String, String>>| async move {
+                    calls.lock().push(f.clone());
+                    let ok = f.get("secret").map(String::as_str) == Some(SECRET);
+                    match f.get("response").map(String::as_str) {
+                        Some("down") => (axum::http::StatusCode::INTERNAL_SERVER_ERROR, axum::Json(json!({}))),
+                        Some("ours") => (
+                            axum::http::StatusCode::OK,
+                            axum::Json(json!({"success": false, "error-codes": ["invalid-input-secret"]})),
+                        ),
+                        Some("pass") if ok => (axum::http::StatusCode::OK, axum::Json(json!({"success": true}))),
+                        _ => (
+                            axum::http::StatusCode::OK,
+                            axum::Json(json!({"success": false, "error-codes": ["invalid-input-response"]})),
+                        ),
+                    }
+                },
+            ),
+        )
+        .with_state(calls.clone());
+    tokio::spawn(async move { axum::serve(l, router).await.unwrap() });
+    (url, calls)
+}
+
+/// An address nothing listens on.
+async fn closed_url() -> String {
+    let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("http://{}/siteverify", l.local_addr().unwrap());
+    drop(l);
+    url
+}
+
+async fn srv(verify_url: &str, f: impl FnOnce(&mut vlpds::server::Config)) -> Srv {
+    let captcha = Captcha::with_verify_url(Provider::Turnstile, SITE_KEY, SECRET, verify_url).unwrap();
+    spawn_with(move |c| {
+        c.require_email_confirmation = true;
+        c.invite_required = true;
+        c.signup_captcha = Some(Arc::new(captcha));
+        f(c);
+    })
+    .await
+}
+
+fn fresh(prefix: &str) -> String {
+    format!("{prefix}{}", rand::random::<u32>() % 100000)
+}
+
+async fn xrpc(s: &Srv, nsid: &str, body: J) -> (u16, J) {
+    let r = s.http.post(format!("{}/xrpc/{nsid}", s.base)).json(&body).send().await.unwrap();
+    (r.status().as_u16(), r.json().await.unwrap_or(J::Null))
+}
+
+async fn admin(s: &Srv, nsid: &str, body: J) -> J {
+    let r = s
+        .http
+        .post(format!("{}/xrpc/{nsid}", s.base))
+        .basic_auth("admin", Some("dev-admin-token"))
+        .json(&body)
+        .send()
+        .await
+        .unwrap();
+    assert!(r.status().is_success(), "{nsid}: {}", r.status());
+    r.json().await.unwrap()
+}
+
+async fn mailed(s: &Srv, email: &str) -> bool {
+    let url = format!("{}/xrpc/vlpds.admin.getDevMail?email={}", s.base, enc(email));
+    let v: J = s.http.get(url).basic_auth("admin", Some("dev-admin-token")).send().await.unwrap().json().await.unwrap();
+    v["messages"].as_array().is_some_and(|m| !m.is_empty())
+}
+
+fn signup(label: &str, extra: J) -> J {
+    let mut body =
+        json!({"handle": format!("{label}.vlpds.test"), "email": format!("{label}@example.com"), "password": PASSWORD});
+    body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+    body
+}
+
+async fn sign_up_page(s: &Srv, b: &mut Browser) -> (String, Page) {
+    let dk = DpopKey::new();
+    let f = Flow::loopback("atproto", &dk).with("prompt", "create");
+    let ru = f.request_uri(s, &pkce(), "cap").await;
+    let page = b.authorize(s, &f, &ru).await;
+    (ru, page)
+}
+
+async fn post_sign_up(s: &Srv, b: &mut Browser, ru: &str, html: &str, label: &str, token: Option<&str>) -> Page {
+    let csrf = csrf_of(html);
+    let email = format!("{label}@example.com");
+    let mut pairs = vec![
+        ("request_uri", ru),
+        ("csrf", csrf.as_str()),
+        ("handle", label),
+        ("email", email.as_str()),
+        ("password", PASSWORD),
+        ("action", "sign-up"),
+    ];
+    if let Some(t) = token {
+        pairs.push(("cf-turnstile-response", t));
+    }
+    b.post(s, "/oauth/authorize/sign-up", &pairs).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn start_signup_takes_a_captcha_in_place_of_an_invite() {
+    let (url, calls) = siteverify().await;
+    let s = srv(&url, |_| {}).await;
+    let d = s.get_json("/xrpc/com.atproto.server.describeServer").await;
+    assert_eq!(d["inviteCodeRequired"], json!(true));
+    assert_eq!(d["vlpds"]["signupCaptcha"], json!({"provider": "turnstile", "siteKey": SITE_KEY}));
+
+    // neither: refused without a call
+    let label = fresh("cp");
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({}))).await;
+    assert_eq!(
+        (st, &j["error"], &j["message"]),
+        (400, &json!("CaptchaRequired"), &json!("Please complete the CAPTCHA.")),
+        "{j}"
+    );
+    assert!(calls.lock().is_empty());
+    // a failed token: refused, nothing held, nothing mailed
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({"captchaToken": "nope"}))).await;
+    assert_eq!((st, &j["error"]), (400, &json!("CaptchaFailed")), "{j}");
+    assert_eq!(j["message"], json!("The CAPTCHA didn't pass. Please try it again."));
+    assert_eq!(calls.lock()[0]["secret"], SECRET);
+    assert_eq!(calls.lock()[0]["response"], "nope");
+    assert!(!mailed(&s, &format!("{label}@example.com")).await);
+
+    // passed: held and mailed, and the code makes the account with no invite
+    let (st, out) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({"captchaToken": "pass"}))).await;
+    assert_eq!((st, &out["emailSent"]), (200, &json!(true)), "{out}");
+    let token = out["signupToken"].as_str().unwrap().to_string();
+    let code = crate::email_confirm::code_of(&s, &format!("{label}@example.com")).await;
+    let (st, j) = xrpc(&s, "vlpds.account.confirmSignup", json!({"signupToken": token, "code": code})).await;
+    assert_eq!(st, 200, "{j}");
+    assert!(s.app.account(j["did"].as_str().unwrap()).await.is_ok());
+
+    // an invite still works on its own, and the CAPTCHA isn't asked
+    let n = calls.lock().len();
+    let code = admin(&s, "com.atproto.server.createInviteCode", json!({"useCount": 1})).await["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let label = fresh("cp");
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({"inviteCode": code}))).await;
+    assert_eq!(st, 200, "{j}");
+    assert_eq!(calls.lock().len(), n);
+    // a bad invite is the invite's error, not the CAPTCHA's
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&fresh("cp"), json!({"inviteCode": "nope-nope"}))).await;
+    assert_eq!((st, &j["error"]), (400, &json!("InvalidInviteCode")), "{j}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_provider_unreachable_or_refusing_us_fails_closed() {
+    let s = srv(&closed_url().await, |_| {}).await;
+    let label = fresh("cu");
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({"captchaToken": "pass"}))).await;
+    assert_eq!((st, &j["error"]), (503, &json!("CaptchaUnavailable")), "{j}");
+    assert_eq!(j["message"], json!("We couldn't check the CAPTCHA right now. Please try again."));
+    let mut b = Browser::default();
+    let (ru, (st, _, html)) = sign_up_page(&s, &mut b).await;
+    assert_eq!(st, 200, "{html}");
+    let (st, _, html) = post_sign_up(&s, &mut b, &ru, &html, &label, Some("pass")).await;
+    assert_eq!(st, 503, "{html}");
+    assert!(
+        html.contains("We couldn&#39;t check the CAPTCHA right now")
+            || html.contains("We couldn't check the CAPTCHA right now"),
+        "{html}"
+    );
+
+    let (url, _) = siteverify().await;
+    let s = srv(&url, |_| {}).await;
+    for token in ["down", "ours"] {
+        let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&fresh("cu"), json!({"captchaToken": token}))).await;
+        assert_eq!((st, &j["error"]), (503, &json!("CaptchaUnavailable")), "{token}: {j}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_oauth_sign_up_page_shows_the_widget_and_checks_it() {
+    let (url, calls) = siteverify().await;
+    let s = srv(&url, |_| {}).await;
+    let mut b = Browser::default();
+    let (ru, (st, h, html)) = sign_up_page(&s, &mut b).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(
+        html.contains(&format!(
+            "<div class=\"captcha\"><div class=\"cf-turnstile\" data-sitekey=\"{SITE_KEY}\"></div>"
+        )),
+        "{html}"
+    );
+    assert!(
+        html.contains("<script src=\"https://challenges.cloudflare.com/turnstile/v0/api.js\" async defer></script>"),
+        "{html}"
+    );
+    assert!(html.contains("<noscript>"), "{html}");
+    assert!(!html.contains("name=\"invite_code\""), "{html}");
+    let csp = h["content-security-policy"].to_str().unwrap();
+    assert!(csp.contains("script-src https://challenges.cloudflare.com"), "{csp}");
+    assert!(csp.contains("frame-src https://challenges.cloudflare.com"), "{csp}");
+
+    let label = fresh("cw");
+    let (st, h, html) = post_sign_up(&s, &mut b, &ru, &html, &label, None).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("Please complete the CAPTCHA."), "{html}");
+    assert!(h["content-security-policy"].to_str().unwrap().contains("frame-src https://challenges.cloudflare.com"));
+    let (st, _, html) = post_sign_up(&s, &mut b, &ru, &html, &label, Some("nope")).await;
+    assert_eq!(st, 400, "{html}");
+    let (st, h, html) = post_sign_up(&s, &mut b, &ru, &html, &label, Some("pass")).await;
+    assert_eq!(st, 303, "{html}");
+    assert_eq!(location_params(&h).0, "/oauth/sign-up/email");
+    assert_eq!(calls.lock().len(), 2);
+
+    // sign-in stays script-free
+    let dk = DpopKey::new();
+    let f = Flow::loopback("atproto", &dk);
+    let ru = f.request_uri(&s, &pkce(), "si").await;
+    let (st, h, _) = Browser::default().authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200);
+    assert!(!h["content-security-policy"].to_str().unwrap().contains("cloudflare"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn create_account_and_migrations_still_need_an_invite() {
+    let (url, calls) = siteverify().await;
+    let s = srv(&url, |c| c.require_email_confirmation = false).await;
+    // the page's plain path (no pending sign-up) never reads the CAPTCHA
+    let (st, j) =
+        xrpc(&s, "com.atproto.server.createAccount", signup(&fresh("ci"), json!({"captchaToken": "pass"}))).await;
+    assert_eq!((st, &j["error"]), (400, &json!("InvalidInviteCode")), "{j}");
+    let s = srv(&url, |_| {}).await;
+    let body = signup(&fresh("ci"), json!({"did": "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa"}));
+    let (st, j) = xrpc(&s, "com.atproto.server.createAccount", body).await;
+    assert_eq!((st, &j["error"]), (400, &json!("InvalidInviteCode")), "{j}");
+    assert!(calls.lock().is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captcha_sign_ups_spend_the_cluster_caps() {
+    let (url, _) = siteverify().await;
+    let s = srv(&url, |_| {}).await;
+    let cfg = json!({"limiters": {"signup-cluster-hour": {"points": 2}}});
+    admin(&s, "vlpds.admin.updateRateLimits", json!({"config": cfg, "ifVersion": 0, "actor": "it-test"})).await;
+    for _ in 0..2 {
+        let (st, j) =
+            xrpc(&s, "vlpds.account.startSignup", signup(&fresh("cc"), json!({"captchaToken": "pass"}))).await;
+        assert_eq!(st, 200, "{j}");
+    }
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&fresh("cc"), json!({"captchaToken": "pass"}))).await;
+    assert_eq!((st, &j["message"]), (429, &json!("Too many sign-ups right now. Please try again later.")), "{j}");
+    // an invite isn't counted
+    let code = admin(&s, "com.atproto.server.createInviteCode", json!({"useCount": 1})).await["code"].clone();
+    let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&fresh("cc"), json!({"inviteCode": code}))).await;
+    assert_eq!(st, 200, "{j}");
+    // counted in the bucket, where every node reads it
+    let raw = s.app.store.raw.get(&vlpds::ratelimit::mail_budget::path(&s.app.store, "signup-hour")).await.unwrap();
+    let st: J = serde_json::from_slice(&raw.bytes().await.unwrap()).unwrap();
+    assert_eq!(st["used"], json!(2));
+    let day = s.app.store.raw.get(&vlpds::ratelimit::mail_budget::path(&s.app.store, "signup-day")).await.unwrap();
+    let day: J = serde_json::from_slice(&day.bytes().await.unwrap()).unwrap();
+    assert_eq!(day["used"], json!(2));
+    let rl = s
+        .http
+        .get(format!("{}/xrpc/vlpds.admin.getRateLimits", s.base))
+        .basic_auth("admin", Some("dev-admin-token"))
+        .send()
+        .await
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(rl.contains("signup-cluster-hour") && rl.contains("signup-cluster-day"), "{rl}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_person_founds_three_groups_a_day() {
+    let s = TestServer::spawn_with(|c| {
+        c.spaces = true;
+        c.groups = true;
+        c.rate_limits_enabled = true;
+    })
+    .await;
+    let alice = s.create_account("gcalice").await;
+    for _ in 0..3 {
+        let body = json!({"handle": crate::common::unique_name("grp")});
+        s.xrpc.post("vlpds.groups.createGroup", &body, &alice.auth()).await.ok();
+    }
+    let body = json!({"handle": crate::common::unique_name("grp")});
+    let r = s.xrpc.post("vlpds.groups.createGroup", &body, &alice.auth()).await;
+    r.err(429, "RateLimitExceeded");
+    // another person isn't held to alice's
+    let bob = s.create_account("gcbob").await;
+    let body = json!({"handle": crate::common::unique_name("grp")});
+    s.xrpc.post("vlpds.groups.createGroup", &body, &bob.auth()).await.ok();
+    // the operator is exempt
+    let handle = format!("{}.{}", crate::common::unique_name("grp"), crate::common::HANDLE_DOMAIN);
+    let body = json!({"handle": handle, "founder": alice.did});
+    s.xrpc.post("vlpds.admin.createGroup", &body, &Auth::Admin).await.ok();
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_passkey_sign_up_checks_its_captcha_once_at_the_first_step() {
+    use crate::common::webauthn::{Lie, SoftKey};
+    use crate::passkeys::{creation_options, post_registration};
+    let (url, calls) = siteverify().await;
+    let s = srv(&url, |c| c.signup_methods = true).await;
+    let dk = DpopKey::new();
+    let f = Flow::loopback("atproto", &dk).with("prompt", "create");
+    let mut b = Browser::default();
+    let ru = f.request_uri(&s, &pkce(), "pk").await;
+    let (st, h, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200, "{html}");
+    let csp = h["content-security-policy"].to_str().unwrap();
+    assert!(
+        csp.contains("script-src 'sha256-") && csp.contains(" https://challenges.cloudflare.com; frame-src"),
+        "{csp}"
+    );
+    assert!(html.find("class=\"captcha\"").unwrap() < html.find("id=\"su-pk\"").unwrap(), "{html}");
+    let label = fresh("ck");
+    let email = format!("{label}@example.com");
+    let csrf = csrf_of(&html);
+    let pairs = [
+        ("request_uri", ru.as_str()),
+        ("csrf", csrf.as_str()),
+        ("method", "passkey"),
+        ("handle", label.as_str()),
+        ("email", email.as_str()),
+    ];
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &pairs).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("Please complete the CAPTCHA."), "{html}");
+    let mut with_token = pairs.to_vec();
+    with_token.push(("cf-turnstile-response", "pass"));
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &with_token).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(html.contains("Save your passkey"), "{html}");
+    let mut key = SoftKey::synced(&s.base);
+    let cred = key.register(&creation_options(&html), &Lie::default());
+    let (st, h, body) = post_registration(&s, &mut b, &ru, &html, &cred).await;
+    assert_eq!(st, 303, "{body}");
+    assert_eq!(location_params(&h).0, "/oauth/sign-up/email");
+    assert_eq!(calls.lock().len(), 1);
+}

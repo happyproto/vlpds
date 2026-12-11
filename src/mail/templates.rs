@@ -15,23 +15,21 @@ use std::borrow::Cow;
 const LAYOUT: &str = include_str!("layout.html");
 
 /// The reference's defaults (`packages/pds/src/mailer/index.ts`).
-const DEFAULT_LOGO_URL: &str = "https://bsky.social/about/images/email/email_logo_default.png";
 const DEFAULT_MARK_URL: &str = "https://bsky.social/about/images/email/email_mark_dark.png";
 const DEFAULT_HOME_URL: &str = "https://bsky.app";
 const DEFAULT_PRIMARY_COLOR: &str = "#067df7";
 
-const LINK_STYLE: &str = "color:hsl(211, 20%, 53%);text-decoration:none;text-decoration-line:underline;font-family:-apple-system, BlinkMacSystemFont, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif;margin:0px 0px;line-height:1.0;font-size:14px;letter-spacing:0.25px";
+const LINK_STYLE: &str = "color:#595959;text-decoration:none;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace;font-size:12px";
 const PAD_RIGHT: &str = ";padding-right:32px";
-const CODE_STYLE: &str = "display:block;padding:16px;border-radius:8px;border-width:1px;border-style:solid;background-color:hsl(211, 20%, 95.3%);border-color:hsl(211, 20%, 85.89999999999999%);font-size:14px;letter-spacing:0.25px;font-family:monospace;text-transform:uppercase";
-const DETAILS_STYLE: &str = "display:block;padding:16px;border-radius:8px;border-width:1px;border-style:solid;background-color:hsl(211, 20%, 95.3%);border-color:hsl(211, 20%, 85.89999999999999%);font-size:14px;line-height:1.6;letter-spacing:0.25px;margin:0px 0px;color:hsl(211, 24%, 34.2%);font-family:-apple-system, BlinkMacSystemFont, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif";
+const CODE_STYLE: &str = "display:block;padding:20px 16px;border-radius:5px;background-color:#f5f5f5;color:#060606;font-size:24px;line-height:1.2;letter-spacing:4px;text-align:center;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace;text-transform:uppercase";
+const DETAILS_STYLE: &str = "display:block;padding:16px;border-radius:5px;background-color:#f5f5f5;font-size:12px;line-height:1.6;margin:0px 0px;color:#060606;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace";
 
 /// The reference's `BrandingConfig`; unset fields take its defaults.
 #[derive(Clone, Debug, Default)]
 pub struct Branding {
     pub name: Option<String>,
     pub home_url: Option<String>,
-    /// Header logo and footer mark: the reference uses one logo for both
-    /// once it is set.
+    /// The square mark beside the name in the header.
     pub logo_url: Option<String>,
     pub primary_color: Option<String>,
     /// Drops confirm-email's "click here" link to bsky.app/intent/verify-email.
@@ -412,8 +410,7 @@ impl Email<'_> {
 
         let name = b.service_name(public_url);
         let home = b.home_url.as_deref().unwrap_or(DEFAULT_HOME_URL);
-        let logo = b.logo_url.as_deref().unwrap_or(DEFAULT_LOGO_URL);
-        let mark = b.logo_url.as_deref().unwrap_or(DEFAULT_MARK_URL);
+        let logo = b.logo_url.as_deref().unwrap_or(DEFAULT_MARK_URL);
         let footer_links: String = b
             .links
             .iter()
@@ -444,7 +441,6 @@ impl Email<'_> {
             "service_name" => Some(esc(&name)),
             "home_url" => Some(esc(home)),
             "logo_url" => Some(esc(logo)),
-            "mark_url" => Some(esc(mark)),
             "footer_links" => Some(Cow::Borrowed(footer_links.as_str())),
             _ => None,
         });
@@ -661,7 +657,6 @@ mod tests {
             assert!(r.html.contains(&format!(">{title}</h1>")), "{subject}");
             assert!(r.html.contains(&format!(">{TOKEN}</code>")), "{subject}");
             assert!(r.html.contains("alt='pds.example.com PDS'"), "{subject}");
-            assert!(r.html.contains(&format!("src='{DEFAULT_LOGO_URL}'")));
             assert!(r.html.contains(&format!("src='{DEFAULT_MARK_URL}'")));
             assert!(r.html.contains(&format!("href='{DEFAULT_HOME_URL}'")));
             assert!(r.text.starts_with(title), "{}", r.text);

@@ -32,6 +32,7 @@
 use super::cas::{Cond, Op};
 use super::server::{self as srv, invalid_request, to_json_bytes, CreateAccountIn, PreparedDid};
 use super::*;
+use crate::captcha::{Admission, Verdict};
 use crate::ratelimit::{self as rl, SIGNUP_MAIL_ADDRESS, SIGNUP_PENDING_IP};
 use serde::Serialize;
 
@@ -72,6 +73,10 @@ pub(super) const MAIL_LATER: &str =
     "We couldn't send the email right now. Please try again in a few minutes with Resend code.";
 pub(super) const EMAIL_WAITING: &str = "A sign-up with this email is already waiting for its confirmation. Open the link in that email to finish it, or try again in a day.";
 const TOO_MANY_SIGNUPS: &str = "Too many sign-ups from your network. Please try again later.";
+const TOO_MANY_SIGNUPS_NOW: &str = "Too many sign-ups right now. Please try again later.";
+const CAPTCHA_MISSING: &str = "Please complete the CAPTCHA.";
+const CAPTCHA_FAILED: &str = "The CAPTCHA didn't pass. Please try it again.";
+const CAPTCHA_UNAVAILABLE: &str = "We couldn't check the CAPTCHA right now. Please try again.";
 
 pub(super) fn wrong_code(left: u32) -> String {
     format!("That code isn't right. {left} {} left.", if left == 1 { "try" } else { "tries" })
@@ -111,6 +116,8 @@ pub(super) struct Pending {
     pub domain: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub invite_code: String,
+    #[serde(default, skip_serializing_if = "Admission::is_invite")]
+    pub admission: Admission,
     /// The signing key, held as a reserved key (`_reserved:{did:key}`).
     pub did_key: String,
     /// The PLC genesis op, sent when the account is created.
@@ -263,6 +270,7 @@ pub(super) struct Start {
     pub domain: String,
     pub email: String,
     pub invite_code: String,
+    pub captcha: CaptchaProof,
     pub password: Option<String>,
     /// A passkey sign-up's DID, minted ahead: (did, did:key, genesis op).
     pub prepared: Option<(String, String, Option<J>)>,
@@ -273,6 +281,17 @@ pub(super) struct Start {
     pub for_app: bool,
     /// From vlpds.account.startSignup: a token names it.
     pub api: bool,
+}
+
+/// What the form brought of `--signup-captcha`.
+#[derive(Default)]
+pub(super) enum CaptchaProof {
+    #[default]
+    None,
+    /// The widget's token, not yet checked.
+    Token(String),
+    /// Checked by an earlier step of the same sign-up (the passkey's).
+    Passed,
 }
 
 pub(super) struct Started {
@@ -328,6 +347,26 @@ pub(super) async fn start(app: &App, s: Start) -> XResult<Started> {
     r
 }
 
+/// Where the cluster's sign-up caps record their refusals.
+const SIGNUP_ROUTE: &str = "pending-signup";
+
+fn too_many(message: &str) -> XrpcError {
+    XrpcError { status: StatusCode::TOO_MANY_REQUESTS, error: "RateLimitExceeded".into(), message: message.into() }
+}
+
+pub(super) fn check_captcha(v: Verdict) -> XResult<()> {
+    match v {
+        Verdict::Passed => Ok(()),
+        Verdict::Missing => Err(XrpcError::bad("CaptchaRequired", CAPTCHA_MISSING)),
+        Verdict::Failed => Err(XrpcError::bad("CaptchaFailed", CAPTCHA_FAILED)),
+        Verdict::Unavailable => Err(XrpcError {
+            status: StatusCode::SERVICE_UNAVAILABLE,
+            error: "CaptchaUnavailable".into(),
+            message: CAPTCHA_UNAVAILABLE.into(),
+        }),
+    }
+}
+
 async fn start_inner(app: &App, s: Start) -> XResult<Started> {
     let now = now();
     let email = s.email.trim().to_ascii_lowercase();
@@ -354,10 +393,16 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
         }
     }
     let invite = Some(s.invite_code.trim().to_string()).filter(|c| !c.is_empty());
+    let captcha = app.config.signup_captcha.as_ref().filter(|_| invite.is_none() && s.federated.is_none());
+    let admission = match captcha {
+        Some(_) => Admission::Captcha,
+        None => Admission::Invite,
+    };
     let inp = CreateAccountIn {
         handle: s.handle.clone(),
         email: Some(email.clone()),
         invite_code: invite.clone(),
+        admission,
         ..Default::default()
     };
     let handle = srv::precheck_signup(app, &inp).await?;
@@ -377,13 +422,20 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
         }
         _ => return Err(invalid_request("Password is required")),
     };
+    if let Some(c) = captcha {
+        let verdict = match s.captcha {
+            CaptchaProof::None => Verdict::Missing,
+            CaptchaProof::Token(t) => c.verify(&t).await,
+            CaptchaProof::Passed => Verdict::Passed,
+        };
+        check_captcha(verdict)?;
+    }
     // counted once the form is valid: a mistyped handle costs nothing
     if rl::check_ip(&[&SIGNUP_PENDING_IP], 1).is_err() {
-        return Err(XrpcError {
-            status: StatusCode::TOO_MANY_REQUESTS,
-            error: "RateLimitExceeded".into(),
-            message: TOO_MANY_SIGNUPS.into(),
-        });
+        return Err(too_many(TOO_MANY_SIGNUPS));
+    }
+    if captcha.is_some() && app.ratelimit.consume_cluster_signup(&app.store, SIGNUP_ROUTE).await.is_err() {
+        return Err(too_many(TOO_MANY_SIGNUPS_NOW));
     }
     let password_hash = match password {
         Some(p) => Some(state::try_hash_password(&p).await.map_err(XrpcError::from)?),
@@ -417,6 +469,7 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
         label: s.label,
         domain: s.domain,
         invite_code: invite.unwrap_or_default(),
+        admission,
         did_key,
         genesis,
         password_hash,
@@ -614,6 +667,7 @@ async fn create(app: &App, mut held: Held) -> XResult<(Confirmed, Held)> {
         }),
         email_confirmed: true,
         code_confirmed: true,
+        admission: p.admission,
         ..Default::default()
     };
     match srv::create_account_inner(app, inp, None).await {
@@ -705,6 +759,8 @@ struct StartIn {
     password: String,
     #[serde(default)]
     invite_code: Option<String>,
+    #[serde(default)]
+    captcha_token: Option<String>,
 }
 
 fn off() -> XrpcError {
@@ -734,6 +790,7 @@ async fn start_signup(State(app): AppState, Json(inp): Json<StartIn>) -> XResult
         domain,
         email: inp.email,
         invite_code: inp.invite_code.unwrap_or_default(),
+        captcha: inp.captcha_token.map(CaptchaProof::Token).unwrap_or_default(),
         password: Some(inp.password),
         api: true,
         ..Default::default()

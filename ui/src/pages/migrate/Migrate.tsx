@@ -346,10 +346,23 @@ function tally(t: Tally): string[] {
 
 const andList = (xs: string[]) => (xs.length < 2 ? xs.join('') : `${xs.slice(0, -1).join(', ')} and ${xs[xs.length - 1]}`)
 
-function Checkline({ state, title, children }: { state: 'ok' | 'warn' | 'bad' | 'wait'; title: string; children?: ReactNode }) {
+/** `wait`: working on it. `you`: waiting for a click on this page. `todo`: queued behind an earlier line. */
+type CheckState = 'ok' | 'warn' | 'bad' | 'wait' | 'you' | 'todo'
+
+function Checkline({ state, title, children }: { state: CheckState; title: string; children?: ReactNode }) {
   return (
     <li className={`mig-check ${state}`}>
-      <span className="icon">{state === 'wait' ? <Spinner /> : state === 'ok' ? <I.Check /> : <I.Alert />}</span>
+      <span className="icon">
+        {state === 'wait' ? (
+          <Spinner />
+        ) : state === 'ok' ? (
+          <I.Check />
+        ) : state === 'you' || state === 'todo' ? (
+          <span className="ring" role="img" aria-label={state === 'you' ? 'Waiting for you' : 'Not started'} />
+        ) : (
+          <I.Alert />
+        )}
+      </span>
       <div>
         <strong>{title}</strong>
         {children && <div className="small muted">{children}</div>}
@@ -1284,7 +1297,7 @@ function CopyStep({ saved, oldPds, newPds, update }: { saved: Saved; oldPds: Pds
           )}
         </Checkline>
         <Checkline
-          state={saved.blobsDone ? 'ok' : v.blobs.failed.length && !v.running ? 'warn' : saved.repoDone ? 'wait' : 'wait'}
+          state={saved.blobsDone ? 'ok' : v.blobs.failed.length && !v.running ? 'warn' : saved.repoDone ? 'wait' : 'todo'}
           title={adv ? 'Images and videos (blobs)' : 'Your photos and videos'}
         >
           {saved.blobsDone ? (
@@ -1310,7 +1323,7 @@ function CopyStep({ saved, oldPds, newPds, update }: { saved: Saved; oldPds: Pds
             </>
           )}
         </Checkline>
-        <Checkline state={saved.prefsDone ? 'ok' : 'wait'} title="App settings (feeds, muted words, content filters)">
+        <Checkline state={saved.prefsDone ? 'ok' : saved.blobsDone ? 'wait' : 'todo'} title="App settings (feeds, muted words, content filters)">
           {saved.prefsDone ? (v.prefs !== undefined ? `${v.prefs} settings copied.` : 'Copied.') : saved.blobsDone ? 'Copying…' : 'Last.'}
         </Checkline>
       </ul>
@@ -1700,6 +1713,7 @@ function FinishStep({
 }) {
   const [error, setError] = useState<unknown>()
   const [running, setRunning] = useState(false)
+  const [spacesAt, setSpacesAt] = useState<SpacesPhase['at']>('probe')
   const savedRef = useRef(saved)
   savedRef.current = saved
 
@@ -1735,7 +1749,19 @@ function FinishStep({
 
   const spacesLine = saved.spaces === 'none' ? null : (
     <Checkline
-      state={saved.spaces === 'done' ? (saved.spaceMoves?.some((m) => m.state === 'failed') ? 'warn' : 'ok') : saved.spaces === 'skipped' ? 'warn' : 'wait'}
+      state={
+        saved.spaces === 'done'
+          ? saved.spaceMoves?.some((m) => m.state === 'failed')
+            ? 'warn'
+            : 'ok'
+          : saved.spaces === 'skipped'
+            ? 'warn'
+            : !saved.activated
+              ? 'todo'
+              : spacesAt === 'sign-in-old' || spacesAt === 'sign-in-new' || spacesAt === 'result'
+                ? 'you'
+                : 'wait'
+      }
       title="Copy your Spaces"
     >
       {saved.spaces === 'skipped'
@@ -1755,11 +1781,13 @@ function FinishStep({
           {saved.activated ? 'Live: the network now reads your posts from here.' : undefined}
         </Checkline>
         {spacesLine}
-        <Checkline state={saved.oldDeactivated ? 'ok' : error && saved.activated && saved.spaces ? 'bad' : 'wait'} title={`Deactivate your old account on ${hostOf(saved.oldPds)}`}>
+        <Checkline
+          state={saved.oldDeactivated ? 'ok' : !(saved.activated && saved.spaces) ? 'todo' : error ? 'bad' : 'wait'}
+          title={`Deactivate your old account on ${hostOf(saved.oldPds)}`}>
           Deactivated, not deleted: it stays there, offline, as a fallback.
         </Checkline>
       </ul>
-      {saved.activated && !saved.spaces && <SpacesBox saved={saved} update={update} oauthError={oauthError} />}
+      {saved.activated && !saved.spaces && <SpacesBox saved={saved} update={update} oauthError={oauthError} onPhase={setSpacesAt} />}
       {!!error && !running && (
         <>
           <Problem error={error} />
@@ -1803,10 +1831,21 @@ type SpacesPhase =
 
 /** Lists the space repos at the old server and imports each here, with an
  * OAuth sign-in on each side (space data never rides a password session). */
-function SpacesBox({ saved, update, oauthError }: { saved: Saved; update: (p: Partial<Saved>) => void; oauthError?: unknown }) {
+function SpacesBox({
+  saved,
+  update,
+  oauthError,
+  onPhase,
+}: {
+  saved: Saved
+  update: (p: Partial<Saved>) => void
+  oauthError?: unknown
+  onPhase: (at: SpacesPhase['at']) => void
+}) {
   const adv = useAdv()
   const oldHost = hostOf(saved.oldPds)
   const [phase, setPhase] = useState<SpacesPhase>({ at: 'probe' })
+  useEffect(() => onPhase(phase.at), [phase.at, onPhase])
   const [error, setError] = useState<unknown>(oauthError)
   const [busy, setBusy] = useState(false)
   const [moves, setMoves] = useState<SpaceMove[]>(saved.spaceMoves ?? [])

@@ -1408,6 +1408,9 @@ async fn authorize_create_group(State(app): AppState, headers: HeaderMap, body: 
     if crate::ratelimit::check_ip(&[&crate::ratelimit::CREATE_ACCOUNT], 1).is_err() {
         return error_page(&app, StatusCode::TOO_MANY_REQUESTS, "Too many requests", "Please try again later.");
     }
+    if let Err(e) = super::groups::check_founder_limit(&creator) {
+        return error_page(&app, e.status, "Too many groups", &e.message);
+    }
     let field = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (typed, display_name) = (field("handle").trim_start_matches('@').to_ascii_lowercase(), field("display_name"));
     let handle = app.handle_domains.qualify(&typed);
@@ -2460,7 +2463,8 @@ fn signup_page_with(
         domains: &domains,
         email: &v.email,
         invite_code: &v.invite_code,
-        invite_required: app.config.invite_required,
+        invite_required: app.config.invite_required && app.config.signup_captcha.is_none(),
+        captcha: app.config.signup_captcha.as_deref(),
         error,
     };
     let ctx = flow.ctx(&csrf, &name);
@@ -2477,8 +2481,9 @@ fn signup_page_with(
         false => ui::signup(&app.config.brand, &ctx, &form),
     };
     let mut r = flow.page(app, body);
-    if app.config.signup_methods {
-        set_signup_csp(app, &mut r, &flow.form_action());
+    let captcha = app.config.signup_captcha.as_ref().map(|c| c.provider);
+    if app.config.signup_methods || captcha.is_some() {
+        set_signup_csp(app, &mut r, &flow.form_action(), app.config.signup_methods, captcha);
     }
     *r.status_mut() = status;
     r
@@ -2506,10 +2511,16 @@ fn signup_provider_links(app: &App, flow: &Flow) -> Vec<ui::ProviderLink> {
         .collect()
 }
 
-fn set_signup_csp(app: &App, r: &mut Response, form_action: &[String]) {
+fn set_signup_csp(
+    app: &App,
+    r: &mut Response,
+    form_action: &[String],
+    script: bool,
+    captcha: Option<crate::captcha::Provider>,
+) {
     r.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_str(&ui::csp_signup(&app.config.brand, form_action)).unwrap(),
+        HeaderValue::from_str(&ui::csp_signup(&app.config.brand, form_action, script, captcha)).unwrap(),
     );
 }
 
@@ -2567,7 +2578,7 @@ fn passkey_signup_page(app: &App, flow: &Flow, error: Option<&str>) -> Response 
         },
     );
     let mut r = flow.page(app, body);
-    set_signup_csp(app, &mut r, &flow.form_action());
+    set_signup_csp(app, &mut r, &flow.form_action(), true, None);
     if error.is_some() {
         *r.status_mut() = StatusCode::BAD_REQUEST;
     }
@@ -2591,15 +2602,38 @@ async fn drop_passkey_signup(app: &App, flow: &mut Flow) -> Result<(), OAuthErro
 /// before writing, then a DID minted ahead (the passkey's user handle is
 /// the DID), kept on the request with its reserved key, and the passkey
 /// step. Nothing is created yet.
-async fn passkey_signup_start(app: &App, mut flow: Flow, v: SignupValues) -> Response {
+async fn passkey_signup_start(
+    app: &App,
+    mut flow: Flow,
+    v: SignupValues,
+    captcha: super::pending_signup::CaptchaProof,
+) -> Response {
+    use super::pending_signup::CaptchaProof;
+    use crate::captcha::{Admission, Verdict};
     if super::passkeys::rp(app).is_err() {
         let msg = "Passkeys aren't available here. Use a password instead.";
         return signup_page_with(app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST, true);
     }
+    // the token is spent here; the pending sign-up the passkey makes
+    // carries the pass
+    let admission = match &app.config.signup_captcha {
+        Some(c) if v.invite_code.trim().is_empty() => {
+            let verdict = match captcha {
+                CaptchaProof::Token(t) => c.verify(&t).await,
+                CaptchaProof::None | CaptchaProof::Passed => Verdict::Missing,
+            };
+            if let Err(e) = super::pending_signup::check_captcha(verdict) {
+                return signup_page(app, &flow, &v, Some(&e.message), e.status);
+            }
+            Admission::Captcha
+        }
+        _ => Admission::Invite,
+    };
     let inp = super::server::CreateAccountIn {
         handle: signup_handle(app, &v),
         email: Some(v.email.clone()),
         invite_code: Some(v.invite_code.clone()).filter(|c| !c.is_empty()),
+        admission,
         ..Default::default()
     };
     let handle = match super::server::precheck_signup(app, &inp).await {
@@ -2624,6 +2658,7 @@ async fn passkey_signup_start(app: &App, mut flow: Flow, v: SignupValues) -> Res
         domain: v.domain,
         email: inp.email.unwrap_or_default(),
         invite_code: v.invite_code,
+        admission,
         did,
         did_key,
         genesis,
@@ -2700,6 +2735,10 @@ async fn passkey_signup_finish(app: &App, mut flow: Flow, f: &HashMap<String, St
             domain: p.domain.clone(),
             email: p.email.clone(),
             invite_code: p.invite_code.clone(),
+            captcha: match p.admission {
+                crate::captcha::Admission::Captcha => super::pending_signup::CaptchaProof::Passed,
+                crate::captcha::Admission::Invite => super::pending_signup::CaptchaProof::None,
+            },
             prepared: Some((p.did.clone(), p.did_key.clone(), p.genesis.clone())),
             passkey: Some(cred),
             device_id: Some(flow.device.id.clone()),
@@ -2854,6 +2893,16 @@ async fn authorize_recovery_key(State(app): AppState, headers: HeaderMap, body: 
     consent_step(&app, flow, &did).await
 }
 
+/// The sign-up form's CAPTCHA token (`--signup-captcha`).
+fn captcha_token(app: &App, f: &HashMap<String, String>) -> super::pending_signup::CaptchaProof {
+    use super::pending_signup::CaptchaProof;
+    let field = app.config.signup_captcha.as_ref().map(|c| c.provider.response_field());
+    match field.and_then(|k| f.get(k)) {
+        Some(t) => CaptchaProof::Token(t.clone()),
+        None => CaptchaProof::None,
+    }
+}
+
 /// Creates the account as createAccount does (without a legacy session),
 /// signs it in on this device and continues to consent.
 async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxBytes) -> Response {
@@ -2886,7 +2935,7 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         return signup_page_with(&app, &flow, &v, Some(msg), StatusCode::TOO_MANY_REQUESTS, method.is_empty());
     }
     match method.as_str() {
-        "passkey" => return passkey_signup_start(&app, flow, v).await,
+        "passkey" => return passkey_signup_start(&app, flow, v, captcha_token(&app, &f)).await,
         "passkey-finish" => return passkey_signup_finish(&app, flow, &f).await,
         _ => {}
     }
@@ -2899,6 +2948,7 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
             domain: v.domain.clone(),
             email: v.email.clone(),
             invite_code: v.invite_code.clone(),
+            captcha: captcha_token(&app, &f),
             password: f.get("password").cloned(),
             device_id: Some(flow.device.id.clone()),
             request_id: Some(flow.id.clone()),
@@ -2906,6 +2956,9 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         };
         return match start_pending(&app, &mut flow, s).await {
             Ok(r) => r,
+            Err(e) if e.error == "CaptchaUnavailable" => {
+                signup_page_with(&app, &flow, &v, Some(&e.message), e.status, true)
+            }
             Err(e) if e.status == StatusCode::SERVICE_UNAVAILABLE => {
                 with_retry_after(signup_page_with(&app, &flow, &v, Some(BUSY_MESSAGE), e.status, true))
             }
@@ -4255,6 +4308,7 @@ pub(super) async fn federated_signup_page(
                     email: &v.email,
                     invite_code: &v.invite_code,
                     invite_required,
+                    captcha: None,
                     error,
                 },
             },

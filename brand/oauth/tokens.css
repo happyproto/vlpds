@@ -1,0 +1,262 @@
+/* From @happyview/design-system 326043b, dist/happyui/happyui.css: fonts and tokens. Rebuild with build.sh. */
+/* space-grotesk-latin-ext-400-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(/fonts/space-grotesk-latin-ext-400-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+/* space-grotesk-latin-400-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(/fonts/space-grotesk-latin-400-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+/* space-grotesk-latin-ext-500-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url(/fonts/space-grotesk-latin-ext-500-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+/* space-grotesk-latin-500-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 500;
+  src: url(/fonts/space-grotesk-latin-500-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+/* space-grotesk-latin-ext-700-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url(/fonts/space-grotesk-latin-ext-700-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+/* space-grotesk-latin-700-normal */
+@font-face {
+  font-family: 'Space Grotesk';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url(/fonts/space-grotesk-latin-700-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+/* space-mono-latin-ext-400-normal */
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(/fonts/space-mono-latin-ext-400-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+/* space-mono-latin-400-normal */
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 400;
+  src: url(/fonts/space-mono-latin-400-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+/* space-mono-latin-ext-700-normal */
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url(/fonts/space-mono-latin-ext-700-normal.woff2) format("woff2");
+  unicode-range: U+0100-02BA,U+02BD-02C5,U+02C7-02CC,U+02CE-02D7,U+02DD-02FF,U+0304,U+0308,U+0329,U+1D00-1DBF,U+1E00-1E9F,U+1EF2-1EFF,U+2020,U+20A0-20AB,U+20AD-20C0,U+2113,U+2C60-2C7F,U+A720-A7FF;
+}
+/* space-mono-latin-700-normal */
+@font-face {
+  font-family: 'Space Mono';
+  font-style: normal;
+  font-display: swap;
+  font-weight: 700;
+  src: url(/fonts/space-mono-latin-700-normal.woff2) format("woff2");
+  unicode-range: U+0000-00FF,U+0131,U+0152-0153,U+02BB-02BC,U+02C6,U+02DA,U+02DC,U+0304,U+0308,U+0329,U+2000-206F,U+20AC,U+2122,U+2191,U+2193,U+2212,U+2215,U+FEFF,U+FFFD;
+}
+
+/* HappyUI tokens. The Figma file is the spec (HappyUI, iUtzZRFDm5Qg0uHfyzN7Vc):
+ * every value here is a Figma variable or a value its frames use, named the
+ * way Figma names it, except where marked as an extension.
+ *
+ * Scoped to :root so a page can hold HappyUI and older screens side by
+ * side. dist/happyui/happyui.css has the same tokens on :root.
+ */
+
+/* Dark: Figma's own values. .hv-theme-dark holds them in either theme. */
+:root,
+.hv-theme-dark {
+  color-scheme: dark;
+
+  /* Figma colour variables (color/*). */
+  --hv-bg: #060606; /* color/bg */
+  --hv-surface: #0d0d0d; /* color/surface */
+  --hv-raised: #161616; /* color/surface-raised */
+  --hv-border: #292929; /* color/border */
+  --hv-fg: #f5f5f5; /* color/fg */
+  --hv-muted: #a4a4a4; /* color/fg-muted */
+  --hv-accent: #2fcdfb; /* color/accent */
+  --hv-accent-fg: #060606; /* color/accent-fg */
+  --hv-accent-surface: #042e3a; /* color/accent-surface */
+  --hv-accent-surface-fg: #f5f5f5; /* color/accent-surface-fg */
+  --hv-success: #69b27a; /* color/success */
+  --hv-danger: #e88780; /* color/danger */
+  /* The accent as a fill (primary hover, skip link): the same in both themes. */
+  --hv-accent-fill: #2fcdfb; /* color/accent */
+  /* Status colours as text; in dark they are the status colours themselves. */
+  --hv-success-text: var(--hv-success);
+  --hv-danger-text: var(--hv-danger);
+  --hv-warning-text: var(--hv-warning);
+
+  /* Values the frames use without a variable yet. */
+  --hv-well: #111315; /* card wells, the project switcher, top-bar buttons */
+  --hv-chrome: #000000; /* the top bar */
+  --hv-divider: #22262b; /* sidebar dividers, settings row rules */
+  --hv-badge: #000000; /* type badges */
+  --hv-badge-fg: #f5f5f5; /* color/fg: badges stay black pills in both themes */
+  --hv-switch-thumb: #2b2b2b;
+  /* DECISION (a11y, WCAG 1.4.11): form-control borders need 3:1 against
+   * their surface; color/border is 1.3:1. Inputs, selects and textareas only. */
+  --hv-input-border: #666666;
+
+  /* Extensions: Figma has no warning colour or focus ring yet.
+   * DECISION: a warning amber, and the accent as the focus ring (review B1). */
+  --hv-warning: #f0b44c;
+  --hv-focus: var(--hv-accent);
+  --hv-danger-surface: #2a1513;
+  --hv-success-surface: #142319;
+  --hv-warning-surface: #2b2110;
+
+  /* Type: Space Grotesk for interface text, Space Mono for data. */
+  --hv-font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
+  --hv-font-mono: "Space Mono", ui-monospace, "SF Mono", Menlo, monospace;
+
+  /* Sizes the frames use. DECISION (review m4 vs Figma): Figma sets labels
+   * and helper text at 10px; HappyUI follows Figma. Raise --hv-text-2xs to
+   * 12px to apply the review's 12px floor instead. */
+  --hv-text-2xs: 10px; /* labels, helper text, input placeholder */
+  --hv-text-xs: 12px; /* values, buttons, badges, breadcrumb */
+  --hv-text-nav-switch: 13px; /* the project switcher */
+  --hv-text-sm: 14px; /* text/sm: tabs, nav, table cells */
+  --hv-text-md: 16px; /* card titles */
+  --hv-text-page: 28px; /* list page titles */
+  --hv-text-subtitle: 30px; /* a lexicon's NSID */
+  --hv-text-title: 40px; /* a lexicon's title */
+  /* Extension (no Figma frame): the marketing hero. */
+  --hv-text-display: 60px;
+
+  /* Spacing: Figma's space/2 and space/3, and the steps its frames use. */
+  --hv-space-1: 4px;
+  --hv-space-2: 8px; /* space/2 */
+  --hv-space-2-5: 10px;
+  --hv-space-3: 12px; /* space/3 */
+  --hv-space-4: 16px;
+  --hv-space-5: 20px;
+  --hv-space-6: 24px; /* extension: the gate and the site */
+  --hv-space-8: 32px; /* extension: the gate and the site */
+  --hv-space-10: 40px;
+  --hv-space-12: 50px;
+
+  --hv-radius: 6px; /* radius/md: inputs, top-bar buttons */
+  --hv-radius-button: 5px; /* buttons and card wells */
+  --hv-radius-nav: 4px; /* sidebar items */
+  --hv-radius-pill: 14px; /* badges */
+
+  --hv-sidebar-w: 200px; /* Figma 17:1449: the assembled chrome's sidebar */
+  --hv-topbar-h: 57px;
+  /*
+   * One height per control size (Trezy, Dec 3): buttons, icon buttons,
+   * dropdown and select triggers, and inputs of a size line up anywhere.
+   */
+  --hv-control-h: 38px;
+  --hv-control-h-sm: 28px;
+  --hv-control-h-lg: 44px; /* off-Figma: the site's hero actions */
+
+  --hv-duration: 120ms;
+  --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.6);
+}
+
+/* Light theme (follows the system unless the viewer picks one; see
+ * src/shell/theme.ts). Figma has one mode, so the light palette reuses its
+ * variables where one fits and marks the rest.
+ *
+ * From Figma's variables: bg = color/fg, fg = color/bg, border = color/fg-muted,
+ * accent text = color/accent-surface, and accent-surface, accent-fill and
+ * the switch's success fill unchanged.
+ * DECISION (no light token in Figma): surface, raised, well, chrome,
+ * divider, muted text, the status text colours and the status surfaces. */
+:root[data-theme="light"] {
+  color-scheme: light;
+  --hv-bg: #f5f5f5; /* color/fg */
+  --hv-fg: #060606; /* color/bg */
+  --hv-border: #a4a4a4; /* color/fg-muted */
+  --hv-accent: #042e3a; /* color/accent-surface: the cyan fails as text on light */
+  --hv-accent-fg: #060606; /* color/accent-fg */
+  --hv-focus: #042e3a; /* color/accent-surface */
+
+  --hv-surface: #ffffff; /* DECISION */
+  --hv-raised: #e8e8e8; /* DECISION */
+  --hv-well: #e6e7e9; /* DECISION */
+  --hv-chrome: #ffffff; /* DECISION */
+  --hv-divider: #d0d3d8; /* DECISION */
+  --hv-muted: #595959; /* DECISION: #a4a4a4 is 2.3:1 on #f5f5f5; this is 6.6:1 */
+  --hv-success-text: #2e6b3c; /* DECISION */
+  --hv-input-border: #767676; /* DECISION: 3:1 for form controls */
+  --hv-danger-text: #a8322b; /* DECISION */
+  --hv-warning-text: #7a5200; /* DECISION */
+  --hv-danger: #a8322b; /* DECISION: danger outlines and fills need contrast on light */
+  --hv-danger-surface: #fbe7e5; /* DECISION */
+  --hv-success-surface: #e3f2e7; /* DECISION */
+  --hv-warning-surface: #fbf0d9; /* DECISION */
+  --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.12);
+}
+
+/* The same values for a system set to light. Keep the two blocks in step. */
+@media (prefers-color-scheme: light) {
+  :root:not([data-theme="dark"]) {
+    color-scheme: light;
+    --hv-bg: #f5f5f5;
+    --hv-fg: #060606;
+    --hv-border: #a4a4a4;
+    --hv-accent: #042e3a;
+    --hv-accent-fg: #060606;
+    --hv-focus: #042e3a;
+    --hv-surface: #ffffff;
+    --hv-raised: #e8e8e8;
+    --hv-well: #e6e7e9;
+    --hv-chrome: #ffffff;
+    --hv-divider: #d0d3d8;
+    --hv-muted: #595959;
+    --hv-success-text: #2e6b3c;
+    --hv-input-border: #767676;
+    --hv-danger-text: #a8322b;
+    --hv-warning-text: #7a5200;
+    --hv-danger: #a8322b;
+    --hv-danger-surface: #fbe7e5;
+    --hv-success-surface: #e3f2e7;
+    --hv-warning-surface: #fbf0d9;
+    --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.12);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    --hv-duration: 0ms;
+  }
+}
+
