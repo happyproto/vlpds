@@ -3,6 +3,7 @@
 //! console polls.
 
 use super::*;
+use crate::captcha::Provider;
 use std::collections::HashMap;
 use std::path::Path;
 
@@ -139,19 +140,31 @@ const SPA_CSP: &str = "default-src 'none'; script-src 'self'; style-src 'self'; 
 img-src 'self' data: blob:; connect-src 'self'; manifest-src 'self'; frame-ancestors 'none'; \
 base-uri 'none'; form-action 'none'";
 
+/// [`SPA_CSP`] for the pages that can reach the account app's sign-up (the
+/// landing page and the account app), with `--signup-captcha`'s widget.
+fn account_csp(captcha: Option<Provider>) -> String {
+    match captcha {
+        None => SPA_CSP.into(),
+        Some(_) => app_csp("'self'", captcha),
+    }
+}
+
 /// The migration page talks to the account's current PDS, which can be any
 /// host; a dev server's (and a local e2e's) old PDS may be plain http. With
 /// `--signup-captcha` it also loads the provider's widget for an account
 /// moving in without an invite.
-fn migrate_csp(dev: bool, captcha: Option<crate::captcha::Provider>) -> String {
+fn migrate_csp(dev: bool, captcha: Option<Provider>) -> String {
+    app_csp(if dev { "'self' https: http:" } else { "'self' https:" }, captcha)
+}
+
+fn app_csp(connect: &str, captcha: Option<Provider>) -> String {
     let src = captcha.map(|p| format!(" {}", p.sources())).unwrap_or_default();
-    let hcaptcha = captcha == Some(crate::captcha::Provider::Hcaptcha);
-    let style = if hcaptcha { &src[..] } else { "" };
-    let http = if dev { " http:" } else { "" };
+    let hcaptcha = if captcha == Some(Provider::Hcaptcha) { &src[..] } else { "" };
+    let connect_hcaptcha = if connect.contains("https:") { "" } else { hcaptcha };
     let frame = if captcha.is_some() { format!(" frame-src{src};") } else { String::new() };
     format!(
-        "default-src 'none'; script-src 'self'{src}; style-src 'self'{style}; font-src 'self'; \
-img-src 'self' data: blob:; connect-src 'self' https:{http}; manifest-src 'self';{frame} frame-ancestors 'none'; \
+        "default-src 'none'; script-src 'self'{src}; style-src 'self'{hcaptcha}; font-src 'self'; \
+img-src 'self' data: blob:; connect-src {connect}{connect_hcaptcha}; manifest-src 'self';{frame} frame-ancestors 'none'; \
 base-uri 'none'; form-action 'none'"
     )
 }
@@ -260,6 +273,10 @@ impl PageHead<'_> {
     }
 }
 
+fn captcha_of(app: &App) -> Option<Provider> {
+    app.config.signup_captcha.as_ref().map(|c| c.provider)
+}
+
 async fn landing_shell(State(app): AppState) -> Response {
     let (_, host) = origin_and_host(&app.config.public_url);
     let site = site_name(&app, &host);
@@ -275,7 +292,7 @@ Sign in, create an account, or move an existing Bluesky account here."
         noindex: false,
         branded: true,
     };
-    shell_with(&app, StatusCode::OK, &head, SPA_CSP)
+    shell_with(&app, StatusCode::OK, &head, &account_csp(captcha_of(&app)))
 }
 
 async fn account_shell(State(app): AppState) -> Response {
@@ -291,7 +308,7 @@ async fn account_shell(State(app): AppState) -> Response {
         noindex: true,
         branded: true,
     };
-    shell_with(&app, StatusCode::OK, &head, SPA_CSP)
+    shell_with(&app, StatusCode::OK, &head, &account_csp(captcha_of(&app)))
 }
 
 async fn admin_shell(State(app): AppState) -> Response {
@@ -322,7 +339,7 @@ Your handle, followers and posts come with you."
         noindex: false,
         branded: true,
     };
-    let csp = migrate_csp(app.config.dev_mode, app.config.signup_captcha.as_ref().map(|c| c.provider));
+    let csp = migrate_csp(app.config.dev_mode, captcha_of(&app));
     shell_with(&app, StatusCode::OK, &head, &csp)
 }
 
@@ -622,7 +639,7 @@ async fn feature_levels(c: &crate::cluster::Cluster, nodes: &[crate::cluster::No
 
 #[cfg(test)]
 mod migrate_csp_tests {
-    use super::migrate_csp;
+    use super::{account_csp, migrate_csp, SPA_CSP};
     use crate::captcha::Provider;
 
     #[test]
@@ -648,5 +665,16 @@ mod migrate_csp_tests {
         let csp = migrate_csp(false, Some(Provider::Hcaptcha));
         assert!(csp.contains("style-src 'self' https://hcaptcha.com https://*.hcaptcha.com;"), "{csp}");
         assert!(csp.contains("frame-src https://hcaptcha.com https://*.hcaptcha.com;"), "{csp}");
+    }
+
+    #[test]
+    fn the_account_app_loads_the_widget_only_with_a_captcha() {
+        assert_eq!(account_csp(None), SPA_CSP);
+        let csp = account_csp(Some(Provider::Turnstile));
+        assert!(csp.contains("script-src 'self' https://challenges.cloudflare.com;"), "{csp}");
+        assert!(csp.contains("frame-src https://challenges.cloudflare.com;"), "{csp}");
+        assert!(csp.contains("connect-src 'self';"), "{csp}");
+        let csp = account_csp(Some(Provider::Hcaptcha));
+        assert!(csp.contains("connect-src 'self' https://hcaptcha.com https://*.hcaptcha.com;"), "{csp}");
     }
 }

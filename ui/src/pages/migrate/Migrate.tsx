@@ -8,7 +8,8 @@ import { fmtBytes, fmtNum } from '../../lib/format'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
 import { call, errText, setSession, XrpcError } from '../../lib/xrpc'
-import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, renderCaptcha, signupCaptchaOf, widgetClass, type Widget } from '../../lib/captcha'
+import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
+import { useCaptcha } from '../../components/Captcha'
 import {
   clearSecrets,
   copyBlobs,
@@ -981,29 +982,12 @@ function CreateStep({
   const [error, setError] = useState<unknown>()
   const [existsAsk, setExistsAsk] = useState(false)
   const captcha = useMemo(() => signupCaptchaOf(describe), [describe])
-  const slot = useRef<HTMLDivElement>(null)
-  const widget = useRef<Widget | null>(null)
-  const [, setSolved] = useState(0)
-  const [captchaDown, setCaptchaDown] = useState(false)
+  const widget = useCaptcha(captcha)
   const needsCaptcha = !!captcha && !invite.trim()
-
-  useEffect(() => {
-    if (!captcha || !slot.current) return
-    let gone = false
-    renderCaptcha(slot.current, captcha, () => setSolved((n) => n + 1)).then(
-      (w) => (gone ? w.remove() : (widget.current = w)),
-      () => setCaptchaDown(true),
-    )
-    return () => {
-      gone = true
-      widget.current?.remove()
-      widget.current = null
-    }
-  }, [captcha])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const token = needsCaptcha ? (widget.current?.token() ?? '') : ''
+    const token = needsCaptcha ? widget.token() : ''
     if (needsCaptcha && !token) {
       setError(new XrpcError(400, CaptchaProblem.Required, CAPTCHA_COPY[CaptchaProblem.Required]))
       return
@@ -1041,7 +1025,7 @@ function CreateStep({
       }
       update({ created: true, email: email.trim(), invite: undefined, ...made })
     } catch (err) {
-      if (token) widget.current?.reset()
+      if (token) widget.reset()
       setError(err)
     } finally {
       setBusy(false)
@@ -1109,11 +1093,7 @@ function CreateStep({
             />
           </Field>
         )}
-        {captcha && (
-          <div className="captcha" hidden={!needsCaptcha}>
-            {captchaDown ? <Notice kind="err">{CAPTCHA_COPY[CaptchaProblem.Unavailable]}</Notice> : <div className={widgetClass(captcha)} ref={slot} />}
-          </div>
-        )}
+        {widget.box(!needsCaptcha)}
         <div className="row end">
           <button type="submit" className="btn primary" disabled={busy}>
             {busy && <Spinner />}

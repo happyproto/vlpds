@@ -1,13 +1,19 @@
-import { useState, type FormEvent } from 'react'
+import { useMemo, useState, type FormEvent } from 'react'
+import { useCaptcha } from '../../components/Captcha'
 import { BrandFooter, DomainAffix, ErrorNotice, Field, Notice, Spinner, Topbar } from '../../components/ui'
 import { domainOf } from '../../lib/domains'
 import { safeNext } from '../../lib/groups'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
 import { acall, call, setSession, XrpcError } from '../../lib/xrpc'
+import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
 import { markSignedIn } from './RecoveryKeys'
 
-type Describe = { availableUserDomains: string[]; inviteCodeRequired?: boolean; vlpds?: { signupEmailConfirmation?: boolean; groups?: boolean } }
+type Describe = {
+  availableUserDomains: string[]
+  inviteCodeRequired?: boolean
+  vlpds?: { signupEmailConfirmation?: boolean; groups?: boolean; signupCaptcha?: { provider?: string; siteKey?: string } }
+}
 
 /** A sign-up waiting for its email (vlpds.account.startSignup), kept for a
  * reload of this tab. */
@@ -69,17 +75,25 @@ export function SignUp() {
   const linked = `.${(q.get('domain') ?? '').trim().toLowerCase().replace(/^[@.]+/, '')}`
   const domain = picked ?? (domains.includes(linked) ? linked : (domains[0] ?? ''))
   const inviteRequired = !!d.data?.inviteCodeRequired
+  const captcha = useMemo(() => (d.data ? signupCaptchaOf(d.data) : null), [d.data])
+  const widget = useCaptcha(captcha)
+  const needsCaptcha = !!captcha && !invite.trim()
   const groups = !!d.data?.vlpds?.groups
   const label = handle.trim().replace(/^@/, '').toLowerCase()
   const under = domainOf(label, domains)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    const token = needsCaptcha ? widget.token() : ''
+    if (needsCaptcha && !token) {
+      setError(new XrpcError(400, CaptchaProblem.Required, CAPTCHA_COPY[CaptchaProblem.Required]))
+      return
+    }
     setBusy(true)
     setError(undefined)
     try {
       const full = under ? label : `${label}${domain}`
-      const body = { handle: full, email: email.trim(), password, inviteCode: invite.trim() || undefined }
+      const body = { handle: full, email: email.trim(), password, ...admission(invite, token) }
       if (d.data?.vlpds?.signupEmailConfirmation) {
         const out = await call('vlpds.account.startSignup', { body })
         setPending({ token: out.signupToken, email: out.email, handle: out.handle, sent: !!out.emailSent, notice: out.message, inbox: groups && inbox })
@@ -91,11 +105,13 @@ export function SignUp() {
       await makeInbox(groups && inbox)
       navigate(afterSignUp(), { replace: true })
     } catch (err) {
+      if (token) widget.reset()
       setError(err)
     } finally {
       setBusy(false)
     }
   }
+  const problem = error instanceof XrpcError ? captchaProblem(error.error) : null
 
   if (pending) {
     return (
@@ -123,7 +139,7 @@ export function SignUp() {
               <h1>Create an account</h1>
               <p className="sub">Your repository, handle and keys live on {location.hostname}. You can move to another server later.</p>
               {d.error ? <Notice kind="err">Server info unavailable; try again shortly.</Notice> : null}
-              <ErrorNotice error={error} />
+              {problem ? <Notice kind="err">{CAPTCHA_COPY[problem]}</Notice> : <ErrorNotice error={error} />}
               <Field label="Handle" hint="3 to 18 letters, digits or hyphens. You can switch to your own domain later.">
                 <span className="affix">
                   <input
@@ -166,10 +182,21 @@ export function SignUp() {
                 />
               </Field>
               {inviteRequired && (
-                <Field label="Invite code" hint="This server only accepts new accounts with an invite.">
-                  <input type="text" value={invite} onChange={(e) => setInvite(e.target.value)} autoCapitalize="none" spellCheck={false} required />
+                <Field
+                  label="Invite code"
+                  hint={captcha ? 'With an invite, you can skip the CAPTCHA.' : 'This server only accepts new accounts with an invite.'}
+                >
+                  <input
+                    type="text"
+                    value={invite}
+                    onChange={(e) => setInvite(e.target.value)}
+                    autoCapitalize="none"
+                    spellCheck={false}
+                    required={!captcha}
+                  />
                 </Field>
               )}
+              {widget.box(!needsCaptcha)}
               {groups && (
                 <label className="check">
                   <input type="checkbox" checked={inbox} onChange={(e) => setInbox(e.target.checked)} />
