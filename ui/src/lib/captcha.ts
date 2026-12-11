@@ -68,10 +68,7 @@ export async function renderCaptcha(el: HTMLElement, c: SignupCaptcha, onChange:
     'expired-callback': onChange,
     'error-callback': onChange,
   }
-  if (c.provider === Provider.Turnstile) {
-    opts.size = 'flexible'
-    opts.action = 'migrate'
-  }
+  if (c.provider === Provider.Turnstile) opts.size = 'flexible'
   const id = a.render(el, opts)
   return {
     token: () => a.getResponse(id) ?? '',
