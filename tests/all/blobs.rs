@@ -118,6 +118,31 @@ async fn blob_refs_must_match_stored_blob() {
     put(profile(&png)).await.ok();
 }
 
+/// As the reference, only a blob's first reference is checked: a record may
+/// name a blob the account already uses under another type (wisp re-points
+/// files at blobs from its last deploy). Unreferenced again, it is checked.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn later_blob_refs_may_differ() {
+    let s = TestServer::spawn().await;
+    let a = s.create_account("blobreuse").await;
+    let blob = s.upload_blob(&a, b"wOFF\0\0\0\0font bytes", "application/octet-stream").await;
+    let file = |b: &J| json!({"file": b});
+    let mut typed = blob.clone();
+    typed["mimeType"] = json!("font/woff");
+
+    s.put_record(&a, "com.example.thing", "a", file(&typed)).await.err(400, "InvalidMimeType");
+    s.put_record(&a, "com.example.thing", "a", file(&blob)).await.ok();
+    s.put_record(&a, "com.example.thing", "b", file(&typed)).await.ok();
+    let mut sized = blob.clone();
+    sized["size"] = json!(1);
+    s.put_record(&a, "com.example.thing", "c", file(&sized)).await.ok();
+
+    for rkey in ["a", "b", "c"] {
+        s.delete_record(&a, "com.example.thing", rkey).await.ok();
+    }
+    s.put_record(&a, "com.example.thing", "d", file(&typed)).await.err(400, "InvalidMimeType");
+}
+
 /// Without `--blob-gc-interval-secs`, sweeps run every quarter of the grace,
 /// between 10 s and 1 h.
 #[test]
