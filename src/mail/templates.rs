@@ -260,7 +260,7 @@ impl Email<'_> {
                     )
                 };
                 let move_in = move_in_days.map(|d| {
-                    format!("Confirm within {d} days to finish moving your account here. If you don't, the move is cancelled and the copy on this server is deleted. Your account on your current server isn't affected.")
+                    format!("Confirm within {d} days to finish moving your account here. If you don't, the move is cancelled and the copy on this server is deleted. If you've already pointed your account at this server, confirm now, or you'll lose access until you move it back.")
                 });
                 Slots {
                     title: "Confirm your email",

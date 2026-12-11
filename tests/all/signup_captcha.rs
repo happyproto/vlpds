@@ -769,6 +769,7 @@ async fn a_move_in_unconfirmed_for_seven_days_is_cancelled() {
     let v = m.new.xrpc.get("vlpds.admin.getDevMail", &[("email", email.as_str())], &Auth::Admin).await.ok();
     let body = v["messages"].as_array().unwrap().last().unwrap()["body"].as_str().unwrap().to_string();
     assert!(body.contains("Confirm within 7 days to finish moving your account here."), "{body}");
+    assert!(body.contains("If you've already pointed your account at this server, confirm now"), "{body}");
     let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
     let at = chrono::DateTime::parse_from_rfc3339(s["deletionScheduledAt"].as_str().unwrap()).unwrap();
     let days = (at.to_utc() - chrono::Utc::now()).num_hours();
@@ -801,4 +802,28 @@ async fn confirming_first_keeps_the_move_and_activation_still_works() {
     m.point_here(&fay.did, &auth).await;
     m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.ok();
     assert_eq!(m.activated(&auth).await, json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deactivating_a_waiting_move_in_only_brings_its_deadline_closer() {
+    let m = Moving::start().await;
+    let gus = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&gus, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let deadline = || async {
+        let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+        s["deletionScheduledAt"].as_str().map(str::to_string)
+    };
+    let first = deadline().await.expect("a deadline");
+    let later = (chrono::Utc::now() + chrono::Duration::days(365)).to_rfc3339();
+    for body in [json!({}), json!({"deleteAfter": later})] {
+        m.new.xrpc.post("com.atproto.server.deactivateAccount", &body, &auth).await.ok();
+        assert_eq!(deadline().await.as_deref(), Some(first.as_str()), "{body}");
+    }
+    let sooner = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    m.new.xrpc.post("com.atproto.server.deactivateAccount", &json!({"deleteAfter": sooner}), &auth).await.ok();
+    assert_ne!(deadline().await.as_deref(), Some(first.as_str()));
+    assert_eq!(sweep_in(&m, 2).await.unconfirmed, 1);
+    assert!(m.new.app.account(&gus.did).await.is_err());
 }

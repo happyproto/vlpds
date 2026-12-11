@@ -2714,6 +2714,15 @@ struct DeactivateIn {
     delete_after: Option<String>,
 }
 
+fn earlier(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    let at = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    match (a, b) {
+        (Some(x), Some(y)) if at(y).is_some_and(|y| at(x).is_none_or(|x| y < x)) => Some(y.to_string()),
+        (Some(x), _) => Some(x.to_string()),
+        (None, y) => y.map(str::to_string),
+    }
+}
+
 pub(super) async fn set_deactivated(
     app: &App,
     did: &str,
@@ -2725,6 +2734,11 @@ pub(super) async fn set_deactivated(
             if a.extra.get("deactivatedAt").is_none_or(|v| v.is_null()) {
                 set_extra(a, "deactivatedAt", json!(vlatproto::events::now_rfc3339()));
             }
+            let delete_after = match awaits_email(a) {
+                // a move-in waiting on its email keeps its deadline, or an earlier one
+                true => earlier(a.extra.get("deleteAfter").and_then(|v| v.as_str()), delete_after.as_deref()),
+                false => delete_after,
+            };
             set_extra(a, "deleteAfter", delete_after.map(J::String).unwrap_or(J::Null));
         } else {
             if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
