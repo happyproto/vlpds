@@ -955,7 +955,11 @@ impl Flow {
     }
 }
 
+/// What the pages call this server: `--brand-name`, else the public URL's host.
 fn server_name(app: &App) -> String {
+    if let Some(name) = &app.config.brand.name {
+        return name.clone();
+    }
     reqwest::Url::parse(&app.public_url)
         .ok()
         .and_then(|u| u.host_str().map(String::from))

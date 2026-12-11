@@ -98,6 +98,19 @@ async fn unbranded_consent_page_is_vlpds() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn pages_name_the_server_by_its_brand() {
+    for (s, name) in [(branded().await, "Tidepool Social"), (spawn_with(|_| {}).await, "127.0.0.1")] {
+        let key = DpopKey::new();
+        let f = Flow::loopback("atproto", &key);
+        let mut b = Browser::default();
+        let ru = f.request_uri(&s, &pkce(), "st").await;
+        let (st, _, html) = b.authorize(&s, &f, &ru).await;
+        assert_eq!(st, 200, "{html}");
+        assert!(html.contains(&format!("<h1>Sign in to {name}</h1>")), "{html}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn brand_files_are_served_with_safe_headers() {
     let s = branded().await;
     let brand = &s.app.config.brand;

@@ -215,8 +215,8 @@ impl Email<'_> {
         let token = self.token();
         let t = esc(token);
         let color = esc(b.primary_color.as_deref().unwrap_or(DEFAULT_PRIMARY_COLOR));
-        let at_handle = |h: &str| {
-            format!("<span\n                        style='color:{color}'\n                      >@<!-- -->{}<!-- -->.</span>", esc(h))
+        let at_handle = |h: &str, end: &str| {
+            format!("<span\n                        style='color:{color}'\n                      >@<!-- -->{}<!-- -->{end}</span>", esc(h))
         };
         let change_pw = format!("{}/.well-known/change-password", public_url.trim_end_matches('/'));
         let verify_link = format!("https://bsky.app/intent/verify-email?code={token}");
@@ -227,7 +227,7 @@ impl Email<'_> {
             Email::ResetPassword { handle, .. } => Slots {
                 title: "Reset password",
                 preheader: format!("We received a request to reset the password for the account @{handle}."),
-                intro: format!("We received a request to reset the password for the account<!-- -->\n                      {}", at_handle(handle)),
+                intro: format!("We received a request to reset the password for the account<!-- -->\n                      {}", at_handle(handle, ".")),
                 intro_style: "",
                 outro: "To choose a new password, please enter the code above in\n                      the app along with your new password.".into(),
                 outro_style: "",
@@ -291,8 +291,8 @@ impl Email<'_> {
                 let (who, who_txt) = match handle {
                     Some(h) => (
                         format!(
-                            "the account<!-- -->\n                        <span\n                          style='color:hsl(211, 99%, 53%)'\n                        >@<!-- -->{}<!-- -->.</span>",
-                            esc(h)
+                            "the account<!-- -->\n                        {}",
+                            at_handle(h, ".")
                         ),
                         format!("the account @{h}."),
                     ),
@@ -317,7 +317,7 @@ impl Email<'_> {
                 Slots {
                     title: "New sign-in",
                     preheader: format!("Your account @{handle} was signed in to from a new device."),
-                    intro: format!("Your account<!-- -->\n                      {}<!-- -->\n                      was just signed in to from a device or browser it hasn&#x27;t used before.", at_handle(handle)),
+                    intro: format!("Your account<!-- -->\n                      {}<!-- -->\n                      was just signed in to from a device or browser it hasn&#x27;t used before.", at_handle(handle, "")),
                     intro_style: PAD_RIGHT,
                     outro: format!(
                         "If this was you, there&#x27;s nothing to do. If it wasn&#x27;t,<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >change your password</a>\n                      <!-- -->right away. You can see your recent sign-ins, or turn\n                      these emails off, on your account&#x27;s<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >Security page.</a>",
@@ -334,7 +334,7 @@ impl Email<'_> {
                 Slots {
                     title: "Sign-in settings changed",
                     preheader: format!("How your account @{handle} signs in has changed."),
-                    intro: format!("How your account<!-- -->\n                      {}<!-- -->\n                      signs in has changed:", at_handle(handle)),
+                    intro: format!("How your account<!-- -->\n                      {}<!-- -->\n                      signs in has changed:", at_handle(handle, "")),
                     intro_style: PAD_RIGHT,
                     outro: format!(
                         "If this was you, there&#x27;s nothing to do. If it wasn&#x27;t,<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >change your password</a>\n                      <!-- -->right away and check your account&#x27;s<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >Security page.</a>",
@@ -351,7 +351,7 @@ impl Email<'_> {
                 preheader: format!("{code} is your code to finish creating @{handle}."),
                 intro: format!(
                     "To finish creating your account<!-- -->\n                      {}<!-- -->\n                      enter this code on the sign-up page, or<!-- -->\n                      <a\n                        href='{}'\n                        style='color:{color};text-decoration:none;text-decoration-line:underline;font-size:16px;letter-spacing:0.25px'\n                        target='_blank'\n                      >confirm with one click</a>.",
-                    at_handle(handle),
+                    at_handle(handle, ","),
                     esc(link)
                 ),
                 intro_style: PAD_RIGHT,
@@ -687,6 +687,32 @@ mod tests {
             .contains("We received a sign-in request for the account @alice.test. Use the code below to sign in."));
         let r = Email::SignInAuthFactor { handle: None, token: TOKEN }.render(&b, URL);
         assert!(r.text.contains("We received a sign-in request for your account. Use"));
+    }
+
+    #[test]
+    fn handle_punctuation_and_color() {
+        let b = Branding { primary_color: Some("#042e3a".into()), ..Default::default() };
+        let r = Email::ConfirmSignup { handle: "alice.test", code: "123456", link: "https://pds.example.com/c" }
+            .render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- -->,</span>"), "{}", r.html);
+        let r = Email::SignInAlert {
+            handle: "alice.test",
+            device: "Firefox on macOS",
+            ip: "192.0.2.1",
+            method: "",
+            at: "now",
+        }
+        .render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- --></span>"), "{}", r.html);
+        let r = Email::SecurityChange { handle: "alice.test", what: "A passkey was added.", at: "now" }.render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- --></span>"), "{}", r.html);
+        let r = Email::SignInAuthFactor { handle: Some("alice.test"), token: TOKEN }.render(&b, URL);
+        assert!(
+            r.html.contains("style='color:#042e3a'\n                      >@<!-- -->alice.test<!-- -->.</span>"),
+            "{}",
+            r.html
+        );
+        assert!(!r.html.contains("hsl(211, 99%, 53%)"));
     }
 
     #[test]
