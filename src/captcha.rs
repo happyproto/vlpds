@@ -207,7 +207,7 @@ impl Captcha {
             }
         };
         if out.success {
-            let host = out.hostname.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let host = out.hostname.as_deref().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
             if self.hostnames.is_empty() || self.hostnames.contains(&host) {
                 return Verdict::Passed;
             }
@@ -299,6 +299,9 @@ mod tests {
             .unwrap()
             .with_hostnames(&["pds.happyproto.at".to_string()]);
         assert_eq!(c.verify("tok").await, Verdict::Failed);
+        let (url, _) = stand_in(200, r#"{"success":true,"hostname":"pds.happyproto.at."}"#).await;
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
+        assert_eq!(c.verify("tok").await, Verdict::Passed);
         let (url, _) = stand_in(200, r#"{"success":true}"#).await;
         let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
         assert_eq!(c.verify("tok").await, Verdict::Failed);
