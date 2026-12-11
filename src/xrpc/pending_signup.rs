@@ -360,6 +360,12 @@ pub(super) async fn spend_cluster_caps(app: &App, route: &str) -> XResult<()> {
     app.ratelimit.consume_cluster_signup(&app.store, route).await.map_err(|_| too_many(TOO_MANY_SIGNUPS_NOW))
 }
 
+/// `signup-pending-ip`: the sign-ups (and CAPTCHA move-ins) one network
+/// starts.
+pub(super) fn check_signup_ip() -> XResult<()> {
+    rl::check_ip(&[&SIGNUP_PENDING_IP], 1).map_err(|_| too_many(TOO_MANY_SIGNUPS))
+}
+
 fn too_many(message: &str) -> XrpcError {
     XrpcError { status: StatusCode::TOO_MANY_REQUESTS, error: "RateLimitExceeded".into(), message: message.into() }
 }
@@ -441,9 +447,7 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
         check_captcha(verdict)?;
     }
     // counted once the form is valid: a mistyped handle costs nothing
-    if rl::check_ip(&[&SIGNUP_PENDING_IP], 1).is_err() {
-        return Err(too_many(TOO_MANY_SIGNUPS));
-    }
+    check_signup_ip()?;
     let password_hash = match password {
         Some(p) => Some(state::try_hash_password(&p).await.map_err(XrpcError::from)?),
         None => None,

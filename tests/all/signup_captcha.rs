@@ -549,3 +549,182 @@ async fn a_passkey_sign_up_checks_its_captcha_once_at_the_first_step() {
     assert_eq!(location_params(&h).0, "/oauth/sign-up/email");
     assert_eq!(calls.lock().len(), 1);
 }
+
+struct Moving {
+    new: TestServer,
+    old: TestServer,
+    docs: crate::migration::Docs,
+    new_did: String,
+}
+
+impl Moving {
+    async fn start() -> Moving {
+        let (verify, _) = siteverify().await;
+        let (plc, docs) = crate::migration::stub_plc().await;
+        let old = crate::migration::pds(&plc, "did:web:old-pds.test").await;
+        let captcha = Captcha::with_verify_url(Provider::Turnstile, SITE_KEY, SECRET, &verify).unwrap();
+        let new = TestServer::spawn_with(move |c| {
+            c.plc_url = plc;
+            c.service_did = "did:web:new-pds.test".into();
+            c.require_email_confirmation = true;
+            c.invite_required = true;
+            c.rate_limits_enabled = true;
+            c.signup_captcha = Some(Arc::new(captcha));
+        })
+        .await;
+        let new_did = new.pds_did().await;
+        Moving { new, old, docs, new_did }
+    }
+
+    /// An account on the old server, its DID document served.
+    async fn leaving(&self) -> crate::common::TestAccount {
+        let a = self.old.create_account("mig").await;
+        let q = [("did", a.did.as_str())];
+        let doc = self.old.xrpc.get("com.atproto.identity.resolveDid", &q, &Auth::None).await.ok()["didDoc"].clone();
+        self.docs.lock().unwrap().insert(a.did.clone(), doc);
+        a
+    }
+
+    async fn move_in(&self, a: &crate::common::TestAccount, email: &str, extra: J) -> crate::common::Resp {
+        const LXM: &str = "com.atproto.server.createAccount";
+        let token = crate::migration::service_auth(&self.old, a, &self.new_did, LXM).await;
+        let h = format!("{}.vlpds.test", crate::common::unique_name("mv"));
+        let mut body = json!({"handle": h, "email": email, "password": crate::common::PASSWORD, "did": a.did});
+        body.as_object_mut().unwrap().extend(extra.as_object().unwrap().clone());
+        self.new.xrpc.post(LXM, &body, &Auth::Bearer(token)).await
+    }
+
+    /// The DID document now names this server and the account's key here.
+    async fn point_here(&self, did: &str, auth: &Auth) {
+        let rec = self.new.xrpc.get("com.atproto.identity.getRecommendedDidCredentials", &[], auth).await.ok();
+        let key = rec["verificationMethods"]["atproto"].as_str().unwrap();
+        let doc = json!({
+            "@context": ["https://www.w3.org/ns/did/v1"],
+            "id": did,
+            "alsoKnownAs": rec["alsoKnownAs"],
+            "verificationMethod": [{
+                "id": format!("{did}#atproto"), "type": "Multikey", "controller": did,
+                "publicKeyMultibase": key.strip_prefix("did:key:").unwrap(),
+            }],
+            "service": [{"id": "#atproto_pds", "type": "AtprotoPersonalDataServer", "serviceEndpoint": rec["services"]["atproto_pds"]["endpoint"]}],
+        });
+        self.docs.lock().unwrap().insert(did.to_string(), doc);
+    }
+
+    async fn mail_token(&self, email: &str, purpose: &str) -> String {
+        let v = self.new.xrpc.get("vlpds.admin.getDevMail", &[("email", email)], &Auth::Admin).await.ok();
+        let m = v["messages"].as_array().unwrap().iter().rev().find(|m| m["purpose"] == purpose);
+        m.unwrap_or_else(|| panic!("no {purpose} mail to {email}: {v}"))["token"].as_str().unwrap().into()
+    }
+
+    async fn activated(&self, auth: &Auth) -> J {
+        self.new.xrpc.get("com.atproto.server.checkAccountStatus", &[], auth).await.ok()["activated"].clone()
+    }
+
+    /// A sign-up here with `email`, confirmed.
+    async fn sign_up(&self, email: &str) -> crate::common::Resp {
+        let h = format!("{}.vlpds.test", crate::common::unique_name("su"));
+        let body = json!({"handle": h, "email": email, "password": crate::common::PASSWORD, "captchaToken": "pass"});
+        let r = self.new.xrpc.post("vlpds.account.startSignup", &body, &Auth::None).await;
+        if r.status != 200 {
+            return r;
+        }
+        let code = self.mail_token(email, "confirm_signup").await;
+        let body = json!({"signupToken": r.json["signupToken"], "code": code});
+        self.new.xrpc.post("vlpds.account.confirmSignup", &body, &Auth::None).await
+    }
+}
+
+fn session(created: &J) -> Auth {
+    Auth::Bearer(created["accessJwt"].as_str().unwrap().to_string())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_captcha_move_in_waits_on_its_email_to_activate() {
+    let m = Moving::start().await;
+    let alice = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&alice, &email, json!({"captchaToken": "pass"})).await.ok();
+    assert_eq!(created["vlpds"], json!({"emailConfirmationRequired": true, "emailSent": true}), "{created}");
+    let auth = session(&created);
+
+    // the DID document is checked first, as for any move
+    m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.err(400, "InvalidRequest");
+    m.point_here(&alice.did, &auth).await;
+    let r = m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await;
+    r.err(400, "EmailConfirmationRequired");
+    assert_eq!(m.activated(&auth).await, json!(false));
+
+    // the mailed token confirms the address and finishes the move
+    let token = m.mail_token(&email, "confirm_email").await;
+    let body = json!({"email": email, "token": token});
+    m.new.xrpc.post("com.atproto.server.confirmEmail", &body, &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+    // the address is the account's now
+    let r = m.sign_up(&email).await;
+    assert_eq!(r.status, 400, "{}", r.text());
+    assert!(r.text().contains("Email already taken"), "{}", r.text());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn an_unconfirmed_move_in_holds_no_claim_on_its_email() {
+    let m = Moving::start().await;
+    let bob = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&bob, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let token = m.mail_token(&email, "confirm_email").await;
+
+    // the address's owner signs up with it, and another move-in may name it
+    let r = m.sign_up(&email).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+    let carol = m.leaving().await;
+    let r = m.move_in(&carol, &email, json!({"captchaToken": "pass"})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+
+    // the first move-in can't confirm it any more: it's another account's
+    let body = json!({"email": email, "token": token});
+    let r = m.new.xrpc.post("com.atproto.server.confirmEmail", &body, &auth).await;
+    r.err(400, "InvalidRequest");
+    assert!(r.text().contains("already in use"), "{}", r.text());
+    m.point_here(&bob.did, &auth).await;
+    m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.err(400, "EmailConfirmationRequired");
+
+    // with an address of its own it confirms and moves in
+    let other = format!("{}@example.com", crate::common::unique_name("mv"));
+    m.new.xrpc.post("com.atproto.server.updateEmail", &json!({"email": other}), &auth).await.ok();
+    m.new.xrpc.post_empty("com.atproto.server.requestEmailConfirmation", &auth).await.ok();
+    let token = m.mail_token(&other, "confirm_email").await;
+    m.new.xrpc.post("com.atproto.server.confirmEmail", &json!({"email": other, "token": token}), &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn captcha_move_ins_share_the_networks_sign_up_limit_and_invites_are_unchanged() {
+    let m = Moving::start().await;
+    let body =
+        json!({"config": {"limiters": {"signup-pending-ip": {"points": 2}}}, "ifVersion": 0, "actor": "it-test"});
+    m.new.xrpc.post("vlpds.admin.updateRateLimits", &body, &Auth::Admin).await.ok();
+    let mail = || format!("{}@example.com", crate::common::unique_name("mv"));
+    let a = m.leaving().await;
+    m.move_in(&a, &mail(), json!({"captchaToken": "pass"})).await.ok();
+    m.sign_up(&mail()).await.ok();
+    let b = m.leaving().await;
+    let r = m.move_in(&b, &mail(), json!({"captchaToken": "pass"})).await;
+    r.err(429, "RateLimitExceeded");
+    assert_eq!(r.json["message"], json!("Too many sign-ups from your network. Please try again later."));
+
+    // an invite: no CAPTCHA, no limit of the network's, the address claimed, activation as before
+    let code = m.new.xrpc.post("com.atproto.server.createInviteCode", &json!({"useCount": 1}), &Auth::Admin).await.ok()
+        ["code"]
+        .clone();
+    let email = mail();
+    let created = m.move_in(&b, &email, json!({"inviteCode": code})).await.ok();
+    assert!(created.get("vlpds").is_none(), "{created}");
+    let auth = session(&created);
+    m.point_here(&b.did, &auth).await;
+    m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+    let r = m.sign_up(&email).await;
+    assert!(r.text().contains("Email already taken"), "{}", r.text());
+}

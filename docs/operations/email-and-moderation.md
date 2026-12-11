@@ -218,7 +218,19 @@ for an app that renders the widget itself.
 
 An account moving in calls createAccount with its `did`, service auth from that DID, and the token as
 `captchaToken`. The service auth is checked before the token, so a request without it never reaches
-the provider.
+the provider, and `signup-pending-ip` applies as it does to sign-ups. An account moved in this way
+waits on its email:
+
+- createAccount answers with `"vlpds": {"emailConfirmationRequired": true, "emailSent": true|false}`
+  and mails a confirmation token (`emailSent` is false when the mail limits held it back;
+  requestEmailConfirmation sends another).
+- activateAccount answers 400 `EmailConfirmationRequired` until confirmEmail succeeds. Once it was
+  asked (and the DID document checked out), confirming the email activates the account.
+- Until it's confirmed, the address holds no claim: a sign-up or another move-in may take it. If one
+  does, confirmEmail answers 400 `InvalidRequest` ("already in use"), and the account sets another
+  address with updateEmail and confirms that one.
+
+An account moving in with an invite code works as before.
 
 The token is checked with the provider's siteverify after createAccount's checks and before the
 sign-up is held or mailed. With `--captcha-hostnames` (comma-separated), it passes only when solved
