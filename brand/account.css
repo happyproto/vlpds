@@ -1,121 +1,12 @@
 /* HappyProto theme for vlPDS's account app, sign-up and /migrate: HappyUI's
- * tokens and components (happyproto/design-system) over vlPDS's own classes.
- * Every rule sits under [id=root] so the OAuth pages, which share this file,
+ * components (happyproto/design-system) over vlPDS's own classes. HappyUI's
+ * fonts and --hv-* tokens come from oauth.css, which precedes this file in
+ * the --brand-css-file. Every rule sits under [id=root] so the OAuth pages
  * are untouched, and outranks styles.css, which loads after it. */
 
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-400-normal.woff2) format("woff2");
-  font-weight: 400;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-ext-400-normal.woff2) format("woff2");
-  font-weight: 400;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-500-normal.woff2) format("woff2");
-  font-weight: 500;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-ext-500-normal.woff2) format("woff2");
-  font-weight: 500;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-700-normal.woff2) format("woff2");
-  font-weight: 700;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Space Grotesk";
-  src: url(/fonts/space-grotesk-latin-ext-700-normal.woff2) format("woff2");
-  font-weight: 700;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Space Mono";
-  src: url(/fonts/space-mono-latin-400-normal.woff2) format("woff2");
-  font-weight: 400;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Space Mono";
-  src: url(/fonts/space-mono-latin-ext-400-normal.woff2) format("woff2");
-  font-weight: 400;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-@font-face {
-  font-family: "Space Mono";
-  src: url(/fonts/space-mono-latin-700-normal.woff2) format("woff2");
-  font-weight: 700;
-  font-display: swap;
-  unicode-range: U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD;
-}
-@font-face {
-  font-family: "Space Mono";
-  src: url(/fonts/space-mono-latin-ext-700-normal.woff2) format("woff2");
-  font-weight: 700;
-  font-display: swap;
-  unicode-range: U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF, U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C0, U+2113, U+2C60-2C7F, U+A720-A7FF;
-}
-
-/* ---- Tokens: HappyUI's values, then vlPDS's names mapped onto them ---- */
+/* ---- vlPDS's names mapped onto HappyUI's tokens ------------------------- */
 
 html:root:has([id="root"]) {
-  color-scheme: light;
-  --hv-bg: #f5f5f5;
-  --hv-surface: #ffffff;
-  --hv-raised: #e8e8e8;
-  --hv-well: #e6e7e9;
-  --hv-chrome: #ffffff;
-  --hv-border: #a4a4a4;
-  --hv-divider: #d0d3d8;
-  --hv-input-border: #767676;
-  --hv-fg: #060606;
-  --hv-muted: #595959;
-  --hv-accent: #042e3a;
-  --hv-accent-fg: #060606;
-  --hv-accent-fill: #2fcdfb;
-  --hv-accent-surface: #042e3a;
-  --hv-accent-surface-fg: #f5f5f5;
-  --hv-focus: #042e3a;
-  --hv-success: #69b27a;
-  --hv-success-text: #2e6b3c;
-  --hv-success-surface: #e3f2e7;
-  --hv-warning: #f0b44c;
-  --hv-warning-text: #7a5200;
-  --hv-warning-surface: #fbf0d9;
-  --hv-danger: #a8322b;
-  --hv-danger-text: #a8322b;
-  --hv-danger-surface: #fbe7e5;
-  --hv-badge: #000000;
-  --hv-badge-fg: #f5f5f5;
-  --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.12);
-  --hv-font-sans: "Space Grotesk", ui-sans-serif, system-ui, sans-serif;
-  --hv-font-mono: "Space Mono", ui-monospace, "SF Mono", Menlo, monospace;
-  --hv-radius: 6px;
-  --hv-radius-button: 5px;
-  --hv-radius-nav: 4px;
-  --hv-radius-pill: 14px;
-  --hv-control-h: 38px;
-  --hv-control-h-sm: 28px;
-  --hv-duration: 120ms;
-
   --paper: var(--hv-bg);
   --sheet: var(--hv-surface);
   --sunk: var(--hv-well);
@@ -125,8 +16,8 @@ html:root:has([id="root"]) {
   --rule: var(--hv-divider);
   --rule2: var(--hv-divider);
   --accent: var(--hv-accent);
-  --accent-ink: var(--hv-accent-surface-fg);
-  --accent-wash: var(--hv-well);
+  --accent-ink: var(--hv-accent-fg);
+  --accent-wash: var(--hv-accent-surface);
   --amber: var(--hv-warning-text);
   --amber-wash: var(--hv-warning-surface);
   --danger: var(--hv-danger-text);
@@ -136,61 +27,14 @@ html:root:has([id="root"]) {
   --sans: var(--hv-font-sans);
   --mono: var(--hv-font-mono);
 }
-@media (prefers-color-scheme: dark) {
-  html:root:has([id="root"]):not([data-theme="light"]) {
-    color-scheme: dark;
-    --hv-bg: #060606;
-    --hv-surface: #0d0d0d;
-    --hv-raised: #161616;
-    --hv-well: #111315;
-    --hv-chrome: #000000;
-    --hv-border: #292929;
-    --hv-divider: #22262b;
-    --hv-input-border: #666666;
-    --hv-fg: #f5f5f5;
-    --hv-muted: #a4a4a4;
-    --hv-accent: #2fcdfb;
-    --hv-focus: #2fcdfb;
-    --hv-success-text: #69b27a;
-    --hv-success-surface: #142319;
-    --hv-warning-text: #f0b44c;
-    --hv-warning-surface: #2b2110;
-    --hv-danger: #e88780;
-    --hv-danger-text: #e88780;
-    --hv-danger-surface: #2a1513;
-    --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.6);
-    --accent-ink: var(--hv-accent-fg);
-    --accent-wash: var(--hv-accent-surface);
-  }
+html:root:has([id="root"])[data-theme="light"] {
+  --accent-ink: var(--hv-accent-surface-fg);
+  --accent-wash: var(--hv-well);
 }
-html:root:has([id="root"])[data-theme="dark"] {
-  color-scheme: dark;
-  --hv-bg: #060606;
-  --hv-surface: #0d0d0d;
-  --hv-raised: #161616;
-  --hv-well: #111315;
-  --hv-chrome: #000000;
-  --hv-border: #292929;
-  --hv-divider: #22262b;
-  --hv-input-border: #666666;
-  --hv-fg: #f5f5f5;
-  --hv-muted: #a4a4a4;
-  --hv-accent: #2fcdfb;
-  --hv-focus: #2fcdfb;
-  --hv-success-text: #69b27a;
-  --hv-success-surface: #142319;
-  --hv-warning-text: #f0b44c;
-  --hv-warning-surface: #2b2110;
-  --hv-danger: #e88780;
-  --hv-danger-text: #e88780;
-  --hv-danger-surface: #2a1513;
-  --hv-shadow-pop: 0 8px 24px rgb(0 0 0 / 0.6);
-  --accent-ink: var(--hv-accent-fg);
-  --accent-wash: var(--hv-accent-surface);
-}
-@media (prefers-reduced-motion: reduce) {
-  html:root:has([id="root"]) {
-    --hv-duration: 0ms;
+@media (prefers-color-scheme: light) {
+  html:root:has([id="root"]):not([data-theme="dark"]) {
+    --accent-ink: var(--hv-accent-surface-fg);
+    --accent-wash: var(--hv-well);
   }
 }
 
