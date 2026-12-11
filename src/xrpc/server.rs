@@ -1495,6 +1495,9 @@ pub(super) struct CreateAccountIn {
     pub email: Option<String>,
     pub password: Option<String>,
     pub invite_code: Option<String>,
+    /// In place of an invite code, for an account moving in, when the
+    /// server takes a CAPTCHA (`--signup-captcha`).
+    pub captcha_token: Option<String>,
     pub did: Option<String>,
     pub plc_op: Option<J>,
     /// Put first in the new DID's rotation keys.
@@ -1530,7 +1533,8 @@ pub(super) struct CreateAccountIn {
     /// account was created (a pending sign-up).
     #[serde(skip)]
     pub code_confirmed: bool,
-    /// A pending sign-up that passed a CAPTCHA needs no invite code.
+    /// A pending sign-up, or an account moving in, that passed a CAPTCHA
+    /// needs no invite code.
     #[serde(skip)]
     pub admission: crate::captcha::Admission,
     /// A group's founder (`--groups`): the account is a group, created with
@@ -1563,7 +1567,7 @@ async fn create_account(
     State(app): AppState,
     super::moderation::ClientIp(ip): super::moderation::ClientIp,
     headers: HeaderMap,
-    Json(inp): Json<CreateAccountIn>,
+    Json(mut inp): Json<CreateAccountIn>,
 ) -> XResult<Json<J>> {
     const LXM: &str = "com.atproto.server.createAccount";
     let requester = super::authn::optional_service_auth(&app, &headers, LXM).await?;
@@ -1577,6 +1581,16 @@ async fn create_account(
     // with service auth from it) and the operator (admin token) still can.
     if app.config.require_email_confirmation && inp.did.is_none() && !admin_basic_auth(&app, &headers) {
         return Err(signup_elsewhere(&app));
+    }
+    let invited = inp.invite_code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    if let (Some(captcha), Some(did), false) = (&app.config.signup_captcha, inp.did.as_deref(), invited) {
+        // the DID's own service auth first, so no one else's request reaches the provider
+        if requester.as_ref().map(|r| r.iss.as_str()) != Some(did) {
+            return Err(XrpcError::auth(&format!("Missing auth to create account with did: {did}")));
+        }
+        let token = inp.captcha_token.take().unwrap_or_default();
+        super::pending_signup::check_captcha(captcha.verify(&token).await)?;
+        inp.admission = crate::captcha::Admission::Captcha;
     }
     let acct = create_account_inner(&app, inp, requester.as_ref().map(|r| r.iss.as_str())).await?;
     let (access, refresh) = create_session_tokens(&app, &acct.did, None, false, None, None, ip).await?;
@@ -1659,6 +1673,9 @@ fn signup_refusal(e: &XrpcError) -> &'static str {
     }
 }
 
+/// Where the cluster's sign-up caps record an account moving in.
+const MIGRATE_IN_ROUTE: &str = "com.atproto.server.createAccount";
+
 async fn create_account_checked(
     app: &App,
     inp: CreateAccountIn,
@@ -1740,6 +1757,9 @@ async fn create_account_checked(
             super::identity::check_new_handle(app, &handle, d).await?;
             if account_if_exists(app, d).await?.is_some() {
                 return Err(invalid_request("Account already exists"));
+            }
+            if inp.admission == crate::captcha::Admission::Captcha {
+                super::pending_signup::spend_cluster_caps(app, MIGRATE_IN_ROUTE).await?;
             }
             (d.to_string(), true)
         }
@@ -3798,7 +3818,7 @@ struct HandleAvailabilityQ {
     email: Option<String>,
 }
 
-async fn handle_available(app: &App, handle: &str) -> XResult<bool> {
+pub(super) async fn handle_available(app: &App, handle: &str) -> XResult<bool> {
     if ensure_no_slur(handle).is_err() || ensure_service_handle(app, handle, false).is_err() {
         return Ok(false);
     }

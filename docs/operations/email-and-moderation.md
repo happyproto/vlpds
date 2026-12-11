@@ -202,12 +202,13 @@ input), then `vlpds.account.confirmSignup` with the code, or with no code once t
 ### A CAPTCHA in place of an invite
 
 `--signup-captcha turnstile|hcaptcha` (`VLPDS_SIGNUP_CAPTCHA`, off) puts a CAPTCHA (Cloudflare
-Turnstile or hCaptcha) on the OAuth sign-up page and `vlpds.account.startSignup`. It needs
+Turnstile or hCaptcha) on the OAuth sign-up page, `vlpds.account.startSignup`, and createAccount for
+an account moving in. It needs
 `--require-email-confirmation`, `--captcha-site-key` (public) and `--captcha-secret-file` (the
-secret key, for siteverify). On those two paths a sign-up with no invite code needs a passed CAPTCHA,
+secret key, for siteverify). On those paths an account with no invite code needs a passed CAPTCHA,
 even with `--invite-required`; one with a code is checked as before, and the CAPTCHA isn't asked.
-createAccount (an account moving in, the operator) and a sign-in provider's sign-up keep
-`--invite-required` as it is.
+createAccount without a DID, the operator, and a sign-in provider's sign-up keep `--invite-required`
+as it is.
 
 The sign-up page shows the widget in place of the invite field, in a `<div class="captcha">` slot
 for the theme, and allows the provider's script and frame in its CSP; no other page loads it.
@@ -215,14 +216,20 @@ Without JavaScript the page says to turn it on. `vlpds.account.startSignup` take
 as `captchaToken`, and `describeServer` gives `"vlpds": {"signupCaptcha": {"provider", "siteKey"}}`
 for an app that renders the widget itself.
 
+An account moving in calls createAccount with its `did`, service auth from that DID, and the token as
+`captchaToken`. The service auth is checked before the token, so a request without it never reaches
+the provider.
+
 The token is checked with the provider's siteverify after createAccount's checks and before the
 sign-up is held or mailed. With `--captcha-hostnames` (comma-separated), it passes only when solved
 on one of those pages: list this server's hostname and any site that calls `startSignup` from its own
 page. No token gets 400 `CaptchaRequired`, a failed one 400 `CaptchaFailed`. A provider that can't
-be reached, answers an error, or refuses the secret gets 503 `CaptchaUnavailable` ("try again"): the
-check fails closed. The cluster caps answer 429 `RateLimitExceeded`. A passkey sign-up's token is checked at its first step, once. Sign-ups the CAPTCHA let in
-spend `signup-cluster-hour` (50) and `signup-cluster-day` (200), counted for the whole cluster
-([Rate limits](rate-limits.md#the-buckets)). `vlpds_signup_captchas_total{result}` counts the
+be reached, answers an error, refuses the secret, or calls the request malformed (`bad-request`) gets
+503 `CaptchaUnavailable` ("try again"): the check fails closed. A passkey sign-up's token is checked
+at its first step, once. Accounts the CAPTCHA let in spend `signup-cluster-hour` (50) and
+`signup-cluster-day` (200), counted for the whole cluster as each account is created: when a sign-up
+confirms its email, or when an account moves in ([Rate limits](rate-limits.md#the-buckets)). A
+spent cap answers 429 `RateLimitExceeded`; a sign-up keeps its code and link and can confirm later. `vlpds_signup_captchas_total{result}` counts the
 checks: passed, missing, failed, unavailable.
 
 For a manual run, use the provider's test keys: Turnstile's site key `1x00000000000000000000AA` with
