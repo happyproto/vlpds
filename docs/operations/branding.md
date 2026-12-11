@@ -46,7 +46,7 @@ of them, every page looks the way it always has.
 | `--support-url` | `PDS_SUPPORT_URL` | a "Support" link, https or `mailto:` |
 | `--terms-of-service-url` | `PDS_TERMS_OF_SERVICE_URL` | describeServer's `links.termsOfService` and a link under the pages |
 | `--privacy-policy-url` | `PDS_PRIVACY_POLICY_URL` | describeServer's `links.privacyPolicy` and a link under the pages |
-| `--brand-css-file` | | a UTF-8 stylesheet of at most 64 KiB, added after the rules the other flags make. See [Your own stylesheet](#your-own-stylesheet) |
+| `--brand-css-file` | | a UTF-8 stylesheet of at most 128 KiB, added after the rules the other flags make. See [Your own stylesheet](#your-own-stylesheet) |
 | `--email-logo-url` | `PDS_LOGO_URL` | email's logo, when it should come from somewhere other than `/brand/logo` |
 
 Each flag also has a `VLPDS_` variable (`VLPDS_BRAND_NAME`, `VLPDS_LOGO_FILE` and so on). A flag
@@ -64,7 +64,7 @@ aliases of the server-wide flags.
 - title: A link that isn't https
   body: "Every link must be `https://` with a host and no credentials. The support link may also be `mailto:`."
 - title: A stylesheet that could break out of its element
-  body: "A `--brand-css-file` that isn't UTF-8, is empty, is over 64 KiB, or contains `</style` anywhere, even in a comment."
+  body: "A `--brand-css-file` that isn't UTF-8, is empty, is over 128 KiB, or contains `</style` anywhere, even in a comment."
 - title: An image vlpds won't serve
   body: "A file that can't be read, is empty, is over 256 KiB, or isn't a PNG, JPEG or WebP by its first bytes. SVG is refused even when it's named `.png`, since an SVG opened from your domain can run script."
 ```

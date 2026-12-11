@@ -11,7 +11,7 @@ use base64::Engine;
 use std::path::PathBuf;
 
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024;
-pub const MAX_CSS_BYTES: usize = 64 * 1024;
+pub const MAX_CSS_BYTES: usize = 128 * 1024;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_URL: usize = 512;
 pub const LOGO_PATH: &str = "/brand/logo";
@@ -712,7 +712,7 @@ pub(crate) mod tests {
         let load_css = |p: &std::path::Path| Settings { css_file: Some(p.into()), ..Default::default() }.load(URL);
         assert_eq!(load_css(&css).unwrap().css.unwrap().as_str(), "main{margin:0 auto}");
         let e = format!("{:#}", load_css(&big_css).unwrap_err());
-        assert!(e.starts_with("--brand-css-file ") && e.contains("larger than 64 KiB"), "{e}");
+        assert!(e.starts_with("--brand-css-file ") && e.contains("larger than 128 KiB"), "{e}");
         for f in [&ok, &big, &svg, &css, &big_css] {
             std::fs::remove_file(f).unwrap();
         }
@@ -724,7 +724,7 @@ pub(crate) mod tests {
         let bad = |c: &[u8]| Brand::new(Parts { css: Some(c.to_vec()), ..Default::default() }, URL).unwrap_err();
         assert!(bad(b" \n").contains("empty"));
         assert!(bad(b"a{}\xff").contains("not UTF-8"));
-        assert!(bad(&vec![b' '; MAX_CSS_BYTES + 1]).contains("larger than 64 KiB"));
+        assert!(bad(&vec![b' '; MAX_CSS_BYTES + 1]).contains("larger than 128 KiB"));
         for c in ["a{}</style><script>x</script>", "a{}</STYLE >", "/* </Style */"] {
             assert!(bad(c.as_bytes()).starts_with("--brand-css-file: \"</style\""), "{c}");
         }
