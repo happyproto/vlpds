@@ -211,8 +211,7 @@ createAccount without a DID, the operator, and a sign-in provider's sign-up keep
 as it is.
 
 The sign-up page shows the widget in place of the invite field, in a `<div class="captcha">` slot
-for the theme, and allows the provider's script and frame in its CSP. `/migrate` allows them too, for
-an account moving in; no other page does.
+for the theme, and allows the provider's script and frame in its CSP; no other page loads it.
 Without JavaScript the page says to turn it on. `vlpds.account.startSignup` takes the widget's token
 as `captchaToken`, and `describeServer` gives `"vlpds": {"signupCaptcha": {"provider", "siteKey"}}`
 for an app that renders the widget itself.
