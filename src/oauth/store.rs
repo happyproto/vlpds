@@ -150,6 +150,8 @@ pub struct PasskeySignup {
     pub email: String,
     #[serde(default, skip_serializing_if = "String::is_empty")]
     pub invite_code: String,
+    #[serde(default, skip_serializing_if = "crate::captcha::Admission::is_invite")]
+    pub admission: crate::captcha::Admission,
     pub did: String,
     /// The signing key, held as a reserved key (`_reserved:{did:key}`).
     pub did_key: String,

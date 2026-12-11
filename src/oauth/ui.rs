@@ -10,6 +10,7 @@
 use super::rollup::{self, Line, Row, Tier};
 use super::util::{html_escape as e, sha256};
 use crate::brand::Brand;
+use crate::captcha::{Captcha, Provider};
 use base64::Engine;
 use std::sync::LazyLock;
 
@@ -112,6 +113,7 @@ h2{font-size:15px;margin:16px 0 4px}
 button.link{background:none;border:0;padding:0;color:var(--accent);font-weight:600;font-size:inherit;text-decoration:underline;text-underline-offset:3px}
 input.code{font:600 22px/1.2 "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.3em;text-align:center}
 .links2{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px}
+.captcha{margin:14px 0 0;min-height:65px}
 "#;
 
 static STYLE_HASH: LazyLock<String> = LazyLock::new(|| base64::engine::general_purpose::STANDARD.encode(sha256(STYLE)));
@@ -120,6 +122,10 @@ static STYLE_HASH: LazyLock<String> = LazyLock::new(|| base64::engine::general_p
 /// that follows a form post, so the consent page must allow the client's
 /// redirect_uri origin/scheme.
 pub fn csp(b: &Brand, form_action: &[String]) -> String {
+    csp_styled(b, form_action, "")
+}
+
+fn csp_styled(b: &Brand, form_action: &[String], style_extra: &str) -> String {
     let mut fa = String::from("'self'");
     for s in form_action {
         fa.push(' ');
@@ -127,7 +133,7 @@ pub fn csp(b: &Brand, form_action: &[String]) -> String {
     }
     let brand = b.oauth_style().map(|(_, h)| format!(" 'sha256-{h}'")).unwrap_or_default();
     format!(
-        "default-src 'none'; style-src 'sha256-{}'{brand}; font-src 'self'; img-src 'self' data:; form-action {fa}; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'sha256-{}'{brand}{style_extra}; font-src 'self'; img-src 'self' data:; form-action {fa}; frame-ancestors 'none'; base-uri 'none'",
         *STYLE_HASH
     )
 }
@@ -603,7 +609,22 @@ pub struct SignupForm<'a> {
     pub email: &'a str,
     pub invite_code: &'a str,
     pub invite_required: bool,
+    /// `--signup-captcha`: its widget, in place of the invite code.
+    pub captcha: Option<&'a Captcha>,
     pub error: Option<&'a str>,
+}
+
+/// The widget's slot (`.captcha`), for the theme to place. The provider's
+/// script fills it and adds the token field to the form.
+fn captcha_widget(c: &Captcha) -> String {
+    format!(
+        "<div class=\"captcha\"><div class=\"{}\" data-sitekey=\"{}\"></div>\
+<noscript><p class=\"err\">Turn on JavaScript to finish the CAPTCHA and create your account.</p></noscript></div>\
+<script src=\"{}\" async defer></script>",
+        c.provider.widget_class(),
+        e(&c.site_key),
+        c.provider.script_url()
+    )
 }
 
 fn domain_affix(f: &SignupForm) -> String {
@@ -648,6 +669,9 @@ pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
 <input type=\"text\" id=\"invite\" name=\"invite_code\" value=\"{}\" autocapitalize=\"none\" spellcheck=\"false\" required>",
             e(f.invite_code)
         ));
+    }
+    if let Some(c) = f.captcha {
+        b.push_str(&captcha_widget(c));
     }
     b.push_str(
         "<div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"sign-up\">Create account</button>\
@@ -698,9 +722,23 @@ function(){go.disabled=false;x.hidden=false})})})();";
 static SIGNUP_JS_HASH: LazyLock<String> =
     LazyLock::new(|| base64::engine::general_purpose::STANDARD.encode(sha256(SIGNUP_JS)));
 
-/// [`csp`] plus the sign-up script.
-pub fn csp_signup(b: &Brand, form_action: &[String]) -> String {
-    format!("{}; script-src 'sha256-{}'", csp(b, form_action), *SIGNUP_JS_HASH)
+/// [`csp`] plus the sign-up script (`--signup-methods`) and the CAPTCHA
+/// provider's sources, on the sign-up pages only.
+pub fn csp_signup(b: &Brand, form_action: &[String], script: bool, captcha: Option<Provider>) -> String {
+    let src = captcha.map(|p| format!(" {}", p.sources())).unwrap_or_default();
+    let hcaptcha = captcha == Some(Provider::Hcaptcha);
+    let mut out = csp_styled(b, form_action, if hcaptcha { &src } else { "" });
+    let hash = if script { format!(" 'sha256-{}'", *SIGNUP_JS_HASH) } else { String::new() };
+    if script || captcha.is_some() {
+        out.push_str(&format!("; script-src{hash}{src}"));
+    }
+    if captcha.is_some() {
+        out.push_str(&format!("; frame-src{src}"));
+    }
+    if hcaptcha {
+        out.push_str(&format!("; connect-src{src}"));
+    }
+    out
 }
 
 /// The sign-up page with `--signup-methods`: the providers, then one form
@@ -742,6 +780,9 @@ pub fn signup_methods(br: &Brand, ctx: &Ctx, f: &SignupForm, m: &SignupMethods) 
 <input type=\"text\" id=\"invite\" name=\"invite_code\" value=\"{}\" autocapitalize=\"none\" spellcheck=\"false\" required>",
             e(f.invite_code)
         ));
+    }
+    if let Some(c) = f.captcha {
+        b.push_str(&captcha_widget(c));
     }
     // a plain button, so it's never the form's default (Enter) button
     b.push_str(
@@ -1708,6 +1749,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn signup_csp_allows_the_captcha_provider_only_when_asked() {
+        let b = Brand::default();
+        let plain = csp_signup(&b, &[], false, None);
+        assert_eq!(plain, csp(&b, &[]));
+        let t = csp_signup(&b, &[], false, Some(Provider::Turnstile));
+        assert!(
+            t.ends_with("; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"),
+            "{t}"
+        );
+        let both = csp_signup(&b, &[], true, Some(Provider::Turnstile));
+        assert!(
+            both.contains(&format!("; script-src 'sha256-{}' https://challenges.cloudflare.com;", *SIGNUP_JS_HASH)),
+            "{both}"
+        );
+        let h = csp_signup(&b, &[], false, Some(Provider::Hcaptcha));
+        assert!(
+            h.contains("https://*.hcaptcha.com; font-src") && h.contains("connect-src https://hcaptcha.com"),
+            "{h}"
+        );
+    }
+
+    #[test]
     fn signup_offers_a_domain_select_only_with_several() {
         let ctx = Ctx { request_uri: "r", csrf: "c", client_id: "x", loopback: true, server_name: "s" };
         let one = ["pds.test".to_string()];
@@ -1718,6 +1781,7 @@ pub(crate) mod tests {
             email: "",
             invite_code: "",
             invite_required: false,
+            captcha: None,
             error: None,
         };
         let html = signup(&Brand::default(), &ctx, &f("pds.test", &one));

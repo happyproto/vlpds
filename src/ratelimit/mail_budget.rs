@@ -12,6 +12,10 @@
 //! A store error lets the mail through (counted, logged): the provider
 //! refusing mail past its quota is no worse than refusing all mail while
 //! the store is unreachable, and `mail-node-hour` still bounds each node.
+//!
+//! The sign-up caps (`signup-cluster-hour`, `signup-cluster-day`) are
+//! counters of the same kind, each in its own object
+//! (`{prefix}/budget/{name}.json`).
 
 use object_store::{GetOptions, ObjectStore, PutMode, PutOptions, PutPayload};
 use prometheus::{IntCounter, IntGaugeVec};
@@ -54,8 +58,12 @@ pub(crate) fn set_gauges(limit: u32, used: u32) {
     REMAINING.with_label_values(&["day"]).set(limit.saturating_sub(used) as i64);
 }
 
-pub fn path(store: &Store) -> object_store::path::Path {
-    object_store::path::Path::from(format!("{}/budget/mail.json", store.prefix))
+pub const MAIL: &str = "mail";
+pub const SIGNUP_HOUR: &str = "signup-hour";
+pub const SIGNUP_DAY: &str = "signup-day";
+
+pub fn path(store: &Store, name: &str) -> object_store::path::Path {
+    object_store::path::Path::from(format!("{}/budget/{name}.json", store.prefix))
 }
 
 pub fn window_start(window_ms: u64, now_ms: u64) -> u64 {
@@ -104,8 +112,8 @@ impl Spend {
     }
 }
 
-#[derive(Default)]
 pub struct Budget {
+    name: &'static str,
     /// The object as last read or written. The lock serializes this node's
     /// spends, which would otherwise only conflict with each other.
     io: tokio::sync::Mutex<Option<Seen>>,
@@ -142,6 +150,10 @@ fn lost_race(e: &object_store::Error) -> bool {
 }
 
 impl Budget {
+    pub fn new(name: &'static str) -> Budget {
+        Budget { name, io: Default::default(), last: Default::default() }
+    }
+
     pub fn last(&self) -> Option<State> {
         *self.last.lock()
     }
@@ -153,7 +165,7 @@ impl Budget {
 
     /// Spends one mail of `limit` per `window_ms`.
     pub async fn spend(&self, store: &Store, limit: u32, window_ms: u64, now_ms: u64) -> object_store::Result<Spend> {
-        let path = path(store);
+        let path = path(store, self.name);
         let mut io = self.io.lock().await;
         for _ in 0..CAS_RETRIES {
             let (seen, fresh) = match io.take() {
@@ -191,7 +203,7 @@ impl Budget {
         }
         Err(object_store::Error::Generic {
             store: "mail-budget",
-            source: format!("mail budget still contended after {CAS_RETRIES} tries").into(),
+            source: format!("{} budget still contended after {CAS_RETRIES} tries", self.name).into(),
         })
     }
 
@@ -199,7 +211,7 @@ impl Budget {
     /// it anyway).
     pub async fn refresh(&self, store: &Store) -> object_store::Result<()> {
         let Ok(mut io) = self.io.try_lock() else { return Ok(()) };
-        let seen = fetch(&store.raw, &path(store)).await?;
+        let seen = fetch(&store.raw, &path(store, self.name)).await?;
         self.keep(&mut io, seen);
         Ok(())
     }
@@ -219,6 +231,13 @@ pub fn spawn_refresher(limiter: &Arc<super::Limiter>, store: Store) {
                 Ok(()) => l.publish_mail_budget(),
                 Err(e) => tracing::warn!("mail budget refresh failed (retrying): {e}"),
             }
+            if l.signups_capped() {
+                for b in &l.signup_budgets {
+                    if let Err(e) = b.refresh(&store).await {
+                        tracing::warn!("{} budget refresh failed (retrying): {e}", b.name);
+                    }
+                }
+            }
             drop(l);
             tokio::time::sleep(REFRESH_EVERY).await;
         }
@@ -235,7 +254,7 @@ mod tests {
     #[tokio::test]
     async fn shared_between_budgets_and_windows_roll() {
         let store = Store::memory(None);
-        let (a, b) = (Budget::default(), Budget::default());
+        let (a, b) = (Budget::new(MAIL), Budget::new(MAIL));
         let t = 10 * DAY + 5;
         for i in 1..=3 {
             assert_eq!(a.spend(&store, 5, DAY, t).await.unwrap(), Spend::Spent(i));
@@ -252,19 +271,29 @@ mod tests {
         assert_eq!(a.spend(&store, 6, 3_600_000, 11 * DAY).await.unwrap(), Spend::Spent(1));
         // an operator deleting the object resets it, even for a node that
         // last saw it exhausted
-        let c = Budget::default();
+        let c = Budget::new(MAIL);
         assert_eq!(c.spend(&store, 1, DAY, 11 * DAY).await.unwrap(), Spend::Spent(1));
         assert_eq!(c.spend(&store, 1, DAY, 11 * DAY).await.unwrap(), Spend::Exhausted(1));
-        store.raw.delete(&path(&store)).await.unwrap();
+        store.raw.delete(&path(&store, MAIL)).await.unwrap();
         assert_eq!(c.spend(&store, 1, DAY, 11 * DAY).await.unwrap(), Spend::Spent(1));
         b.refresh(&store).await.unwrap();
         assert_eq!(b.last().unwrap().used_in(DAY, 11 * DAY), 1);
     }
 
     #[tokio::test]
+    async fn each_name_counts_apart() {
+        let store = Store::memory(None);
+        let (mail, signups) = (Budget::new(MAIL), Budget::new(SIGNUP_HOUR));
+        assert_eq!(mail.spend(&store, 1, DAY, DAY).await.unwrap(), Spend::Spent(1));
+        assert_eq!(signups.spend(&store, 1, DAY, DAY).await.unwrap(), Spend::Spent(1));
+        assert_eq!(mail.spend(&store, 1, DAY, DAY).await.unwrap(), Spend::Exhausted(1));
+        assert!(store.raw.get(&path(&store, SIGNUP_HOUR)).await.is_ok());
+    }
+
+    #[tokio::test]
     async fn concurrent_spends_never_overshoot() {
         let store = Store::memory(None);
-        let budgets: Vec<Arc<Budget>> = (0..4).map(|_| Arc::new(Budget::default())).collect();
+        let budgets: Vec<Arc<Budget>> = (0..4).map(|_| Arc::new(Budget::new(MAIL))).collect();
         let mut tasks = Vec::new();
         for b in &budgets {
             for _ in 0..10 {
@@ -282,7 +311,7 @@ mod tests {
             }
         }
         assert!(spent <= 25, "{spent} spent");
-        let raw = store.raw.get(&path(&store)).await.unwrap().bytes().await.unwrap();
+        let raw = store.raw.get(&path(&store, MAIL)).await.unwrap().bytes().await.unwrap();
         let st: State = serde_json::from_slice(&raw).unwrap();
         assert_eq!(st.used, spent);
     }

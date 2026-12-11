@@ -1478,6 +1478,10 @@ async fn describe_server(State(app): AppState) -> Json<J> {
         // sign up with vlpds.account.startSignup, not createAccount
         vl.insert("signupEmailConfirmation".into(), json!(true));
     }
+    if let Some(c) = &app.config.signup_captcha {
+        // vlpds.account.startSignup's captchaToken
+        vl.insert("signupCaptcha".into(), json!({"provider": c.provider.name(), "siteKey": c.site_key}));
+    }
     if !vl.is_empty() {
         out["vlpds"] = J::Object(vl);
     }
@@ -1526,6 +1530,9 @@ pub(super) struct CreateAccountIn {
     /// account was created (a pending sign-up).
     #[serde(skip)]
     pub code_confirmed: bool,
+    /// A pending sign-up that passed a CAPTCHA needs no invite code.
+    #[serde(skip)]
+    pub admission: crate::captcha::Admission,
     /// A group's founder (`--groups`): the account is a group, created with
     /// no password and no email (src/groups).
     #[serde(skip)]
@@ -1680,7 +1687,7 @@ async fn create_account_checked(
         )));
     }
     let invite = inp.invite_code.as_deref().map(str::trim).filter(|c| !c.is_empty()).map(str::to_string);
-    if app.config.invite_required && invite.is_none() && !operator {
+    if app.config.invite_required && invite.is_none() && !operator && inp.admission.is_invite() {
         return Err(XrpcError::bad("InvalidInviteCode", "No invite code provided"));
     }
     // the request's spelling, echoed in "Email already taken" as the reference does
@@ -3132,7 +3139,7 @@ pub(super) async fn prepare_did(app: &App, handle: &str) -> XResult<(String, Str
 /// handle, normalized.
 pub(super) async fn precheck_signup(app: &App, inp: &CreateAccountIn) -> XResult<String> {
     let invite = inp.invite_code.as_deref().map(str::trim).filter(|c| !c.is_empty());
-    if app.config.invite_required && invite.is_none() {
+    if app.config.invite_required && invite.is_none() && inp.admission.is_invite() {
         return Err(XrpcError::bad("InvalidInviteCode", "No invite code provided"));
     }
     let email_input = inp.email.as_deref().map(str::trim).unwrap_or_default();

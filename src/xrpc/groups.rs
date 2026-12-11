@@ -59,6 +59,15 @@ fn create(collection: &str, rkey: &str, v: J) -> XResult<SpaceWrite> {
     Ok(SpaceWrite::Create { collection: collection.into(), rkey: rkey.into(), cid, bytes, blobs: Vec::new() })
 }
 
+/// `group-create-account-day`: the groups one person founds, outside the
+/// operator's vlpds.admin.createGroup.
+pub(crate) fn check_founder_limit(founder: &str) -> XResult<()> {
+    crate::ratelimit::check(&[&crate::ratelimit::GROUP_CREATE_ACCOUNT_DAY], founder, 1).map_err(|e| XrpcError {
+        message: "You've created as many groups as you can today. Please try again tomorrow.".into(),
+        ..e
+    })
+}
+
 /// Makes the group: Ok((did, handle)). A failure after the account exists
 /// leaves it (without some of its spaces) and says so; the operator deletes
 /// it.

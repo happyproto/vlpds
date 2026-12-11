@@ -135,6 +135,9 @@ pub struct Config {
     /// sign-ups, src/xrpc/pending_signup.rs); plain createAccount sign-ups
     /// are refused.
     pub require_email_confirmation: bool,
+    /// A CAPTCHA on the OAuth sign-up page and vlpds.account.startSignup,
+    /// passed in place of an invite code (src/captcha.rs). None: off.
+    pub signup_captcha: Option<Arc<crate::captcha::Captcha>>,
     /// Accounts with controller DIDs in place of a password and an email
     /// (docs/controlled-accounts.md).
     pub controlled_accounts: bool,
@@ -384,6 +387,7 @@ impl Default for Config {
             signup_recovery_key: false,
             oauth_delegation: false,
             require_email_confirmation: false,
+            signup_captcha: None,
             controlled_accounts: false,
             controlled_accounts_per_controller: 50,
             app_directory: None,
