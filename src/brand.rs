@@ -11,7 +11,7 @@ use base64::Engine;
 use std::path::PathBuf;
 
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024;
-pub const MAX_CSS_BYTES: usize = 64 * 1024;
+pub const MAX_CSS_BYTES: usize = 128 * 1024;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_URL: usize = 512;
 pub const LOGO_PATH: &str = "/brand/logo";
@@ -712,7 +712,7 @@ pub(crate) mod tests {
         let load_css = |p: &std::path::Path| Settings { css_file: Some(p.into()), ..Default::default() }.load(URL);
         assert_eq!(load_css(&css).unwrap().css.unwrap().as_str(), "main{margin:0 auto}");
         let e = format!("{:#}", load_css(&big_css).unwrap_err());
-        assert!(e.starts_with("--brand-css-file ") && e.contains("larger than 64 KiB"), "{e}");
+        assert!(e.starts_with("--brand-css-file ") && e.contains("larger than 128 KiB"), "{e}");
         for f in [&ok, &big, &svg, &css, &big_css] {
             std::fs::remove_file(f).unwrap();
         }
@@ -724,7 +724,7 @@ pub(crate) mod tests {
         let bad = |c: &[u8]| Brand::new(Parts { css: Some(c.to_vec()), ..Default::default() }, URL).unwrap_err();
         assert!(bad(b" \n").contains("empty"));
         assert!(bad(b"a{}\xff").contains("not UTF-8"));
-        assert!(bad(&vec![b' '; MAX_CSS_BYTES + 1]).contains("larger than 64 KiB"));
+        assert!(bad(&vec![b' '; MAX_CSS_BYTES + 1]).contains("larger than 128 KiB"));
         for c in ["a{}</style><script>x</script>", "a{}</STYLE >", "/* </Style */"] {
             assert!(bad(c.as_bytes()).starts_with("--brand-css-file: \"</style\""), "{c}");
         }
@@ -843,6 +843,41 @@ pub(crate) mod tests {
         std::fs::write(dir.join("brand/logo"), &b.logo.as_ref().unwrap().bytes).unwrap();
         std::fs::write(dir.join("brand/favicon"), &b.favicon.as_ref().unwrap().bytes).unwrap();
         crate::oauth::ui::tests::dump_branded(&b, dir);
+    }
+
+    /// `VLPDS_HAPPYPROTO_DUMP=<dir>` writes HappyProto's brand (brand/ at the
+    /// repo root) and its OAuth pages, for `brand/qa.sh`.
+    #[test]
+    fn dump_happyproto() {
+        let Ok(dir) = std::env::var("VLPDS_HAPPYPROTO_DUMP") else { return };
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("brand");
+        let mut css = std::fs::read(root.join("oauth.css")).unwrap();
+        if let Ok(account) = std::fs::read(root.join("account.css")) {
+            css.extend(account);
+        }
+        let b = Brand::new(
+            Parts {
+                name: Some("HappyProto".into()),
+                logo: Some(std::fs::read(root.join("logo.png")).unwrap()),
+                favicon: Some(std::fs::read(root.join("favicon.png")).unwrap()),
+                primary_color: Some("#042e3a".into()),
+                primary_color_dark: Some("#2fcdfb".into()),
+                home_url: Some("https://happyproto.at".into()),
+                support_url: Some("mailto:support@happyproto.at".into()),
+                terms_of_service_url: Some("https://happyproto.at/terms".into()),
+                privacy_policy_url: Some("https://happyproto.at/privacy".into()),
+                css: Some(css),
+            },
+            "https://pds.happyproto.at",
+        )
+        .unwrap();
+        let dir = std::path::Path::new(&dir);
+        std::fs::create_dir_all(dir.join("brand")).unwrap();
+        std::fs::write(dir.join("brand/head.txt"), b.spa_head()).unwrap();
+        std::fs::write(dir.join("brand/brand.css"), b.spa_css().unwrap()).unwrap();
+        std::fs::write(dir.join("brand/logo"), &b.logo.as_ref().unwrap().bytes).unwrap();
+        std::fs::write(dir.join("brand/favicon"), &b.favicon.as_ref().unwrap().bytes).unwrap();
+        crate::oauth::ui::tests::dump_happyproto(&b, dir);
     }
 
     /// The made-up brand the screenshots use.
