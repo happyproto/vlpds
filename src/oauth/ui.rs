@@ -537,7 +537,8 @@ This browser hasn't signed in here yet, or it was more than 10 minutes ago.</p>"
             "<label for=\"identifier\">Handle or DID</label>\
 <input type=\"text\" id=\"identifier\" name=\"identifier\" value=\"{}\" autocomplete=\"username{}\" autocapitalize=\"none\" spellcheck=\"false\" required{}>\
 <label for=\"password\">Password</label>\
-<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>",
+<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>\
+<p class=\"hint\"><a href=\"/account/reset\">Forgot your password?</a></p>",
             e(f.identifier),
             if f.passkey.is_some() { " webauthn" } else { "" },
             if f.identifier.is_empty() { " autofocus" } else { "" },
