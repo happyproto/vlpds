@@ -15,7 +15,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 use vlpds::captcha::{Captcha, Provider};
 
-const SITE_KEY: &str = "1x00000000000000000000AA";
+const SITE_KEY: &str = "0x4AAAAAAGrBADji-lUrcGhC";
 const SECRET: &str = "1x0000000000000000000000000000000AA";
 
 /// A siteverify stand-in: token `pass` passes, `down` gets a 500, `ours`
@@ -143,12 +143,16 @@ async fn start_signup_takes_a_captcha_in_place_of_an_invite() {
     // neither: refused without a call
     let label = fresh("cp");
     let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({}))).await;
-    assert_eq!((st, &j["error"]), (400, &json!("CaptchaFailed")), "{j}");
+    assert_eq!(
+        (st, &j["error"], &j["message"]),
+        (400, &json!("CaptchaRequired"), &json!("Please complete the CAPTCHA.")),
+        "{j}"
+    );
     assert!(calls.lock().is_empty());
     // a failed token: refused, nothing held, nothing mailed
     let (st, j) = xrpc(&s, "vlpds.account.startSignup", signup(&label, json!({"captchaToken": "nope"}))).await;
     assert_eq!((st, &j["error"]), (400, &json!("CaptchaFailed")), "{j}");
-    assert_eq!(j["message"], json!("Please complete the CAPTCHA and try again."));
+    assert_eq!(j["message"], json!("The CAPTCHA didn't pass. Please try it again."));
     assert_eq!(calls.lock()[0]["secret"], SECRET);
     assert_eq!(calls.lock()[0]["response"], "nope");
     assert!(!mailed(&s, &format!("{label}@example.com")).await);
@@ -229,7 +233,7 @@ async fn the_oauth_sign_up_page_shows_the_widget_and_checks_it() {
     let label = fresh("cw");
     let (st, h, html) = post_sign_up(&s, &mut b, &ru, &html, &label, None).await;
     assert_eq!(st, 400, "{html}");
-    assert!(html.contains("Please complete the CAPTCHA and try again."), "{html}");
+    assert!(html.contains("Please complete the CAPTCHA."), "{html}");
     assert!(h["content-security-policy"].to_str().unwrap().contains("frame-src https://challenges.cloudflare.com"));
     let (st, _, html) = post_sign_up(&s, &mut b, &ru, &html, &label, Some("nope")).await;
     assert_eq!(st, 400, "{html}");
@@ -355,7 +359,7 @@ async fn a_passkey_sign_up_checks_its_captcha_once_at_the_first_step() {
     ];
     let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &pairs).await;
     assert_eq!(st, 400, "{html}");
-    assert!(html.contains("Please complete the CAPTCHA and try again."), "{html}");
+    assert!(html.contains("Please complete the CAPTCHA."), "{html}");
     let mut with_token = pairs.to_vec();
     with_token.push(("cf-turnstile-response", "pass"));
     let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &with_token).await;

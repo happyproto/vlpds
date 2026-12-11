@@ -804,6 +804,11 @@ struct Args {
     /// The CAPTCHA widget's secret key, for siteverify.
     #[arg(long, env = "VLPDS_CAPTCHA_SECRET", hide_env_values = true, requires = "signup_captcha")]
     captcha_secret: Option<String>,
+    /// The hostnames the widget may be solved on (comma-separated), checked
+    /// against siteverify's answer: this server's and any site that signs
+    /// up through vlpds.account.startSignup. Empty: any.
+    #[arg(long, env = "VLPDS_CAPTCHA_HOSTNAMES", value_delimiter = ',', requires = "signup_captcha")]
+    captcha_hostnames: Vec<String>,
     /// File holding --captcha-secret.
     #[arg(long, env = "VLPDS_CAPTCHA_SECRET_FILE", conflicts_with = "captcha_secret", requires = "signup_captcha")]
     captcha_secret_file: Option<std::path::PathBuf>,
@@ -997,7 +1002,8 @@ fn signup_captcha(args: &Args) -> anyhow::Result<Option<std::sync::Arc<vlpds::ca
     let Some(provider) = args.signup_captcha else { return Ok(None) };
     let site_key = args.captcha_site_key.as_deref().unwrap_or_default();
     let secret = args.captcha_secret.as_deref().unwrap_or_default();
-    Ok(Some(std::sync::Arc::new(vlpds::captcha::Captcha::new(provider, site_key, secret)?)))
+    let c = vlpds::captcha::Captcha::new(provider, site_key, secret)?.with_hostnames(&args.captcha_hostnames);
+    Ok(Some(std::sync::Arc::new(c)))
 }
 
 fn mib(v: f64, min: usize) -> usize {

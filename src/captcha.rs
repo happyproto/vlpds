@@ -89,7 +89,10 @@ impl Admission {
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     Passed,
-    /// The token is missing, spent, expired or not the widget's.
+    /// No token came with the sign-up.
+    Missing,
+    /// The token is spent, expired, not the widget's, or from a hostname
+    /// not on the list.
     Failed,
     /// The provider couldn't say (unreachable, an error, our secret refused).
     Unavailable,
@@ -99,6 +102,9 @@ pub struct Captcha {
     pub provider: Provider,
     pub site_key: String,
     secret: String,
+    /// The pages the widget may be solved on (siteverify's `hostname`);
+    /// empty: any.
+    hostnames: Vec<String>,
     verify_url: reqwest::Url,
     client: reqwest::Client,
 }
@@ -108,6 +114,8 @@ struct SiteVerify {
     success: bool,
     #[serde(default, rename = "error-codes")]
     error_codes: Vec<String>,
+    #[serde(default)]
+    hostname: Option<String>,
 }
 
 impl Captcha {
@@ -125,20 +133,31 @@ impl Captcha {
             provider,
             site_key: site_key.to_string(),
             secret: secret.to_string(),
+            hostnames: Vec::new(),
             verify_url,
             client: crate::http::dedicated("captcha", 4, None, false)?,
         })
     }
 
+    pub fn with_hostnames(mut self, hostnames: &[String]) -> Captcha {
+        self.hostnames = hostnames
+            .iter()
+            .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
+            .filter(|h| !h.is_empty())
+            .collect();
+        self
+    }
+
     pub async fn verify(&self, token: &str) -> Verdict {
         let token = token.trim();
-        let verdict = if token.is_empty() || token.len() > MAX_TOKEN_LEN {
-            Verdict::Failed
-        } else {
-            self.siteverify(token).await
+        let verdict = match token.len() {
+            0 => Verdict::Missing,
+            n if n > MAX_TOKEN_LEN => Verdict::Failed,
+            _ => self.siteverify(token).await,
         };
         let label = match verdict {
             Verdict::Passed => "passed",
+            Verdict::Missing => "missing",
             Verdict::Failed => "failed",
             Verdict::Unavailable => "unavailable",
         };
@@ -171,7 +190,12 @@ impl Captcha {
             }
         };
         if out.success {
-            return Verdict::Passed;
+            let host = out.hostname.as_deref().unwrap_or_default().to_ascii_lowercase();
+            if self.hostnames.is_empty() || self.hostnames.contains(&host) {
+                return Verdict::Passed;
+            }
+            tracing::warn!(hostname = %host, "CAPTCHA solved on a page not in --captcha-hostnames");
+            return Verdict::Failed;
         }
         let ours = |c: &String| c.contains("secret") || c == "internal-error" || c == "sitekey-secret-mismatch";
         if out.error_codes.iter().any(ours) {
@@ -225,7 +249,7 @@ mod tests {
         assert_eq!(verdict(Provider::Turnstile, 502, "", "t").await, (Verdict::Unavailable, 1));
         assert_eq!(verdict(Provider::Turnstile, 200, "<html>", "t").await, (Verdict::Unavailable, 1));
         // no call for a token that can't be one
-        assert_eq!(verdict(Provider::Turnstile, 200, r#"{"success":true}"#, " ").await, (Verdict::Failed, 0));
+        assert_eq!(verdict(Provider::Turnstile, 200, r#"{"success":true}"#, " ").await, (Verdict::Missing, 0));
         let long = "x".repeat(MAX_TOKEN_LEN + 1);
         assert_eq!(verdict(Provider::Turnstile, 200, r#"{"success":true}"#, &long).await, (Verdict::Failed, 0));
     }
@@ -242,6 +266,23 @@ mod tests {
         assert_eq!(seen[0].get("response").map(String::as_str), Some("tok"));
         assert!(!seen[0].contains_key("sitekey"));
         assert_eq!(seen[1].get("sitekey").map(String::as_str), Some("site"));
+    }
+
+    #[tokio::test]
+    async fn only_listed_hostnames_pass() {
+        let (url, _) = stand_in(200, r#"{"success":true,"hostname":"Happyproto.at"}"#).await;
+        let listed = ["pds.happyproto.at".to_string(), "happyproto.at".to_string()];
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
+        assert_eq!(c.verify("tok").await, Verdict::Passed);
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url)
+            .unwrap()
+            .with_hostnames(&["pds.happyproto.at".to_string()]);
+        assert_eq!(c.verify("tok").await, Verdict::Failed);
+        let (url, _) = stand_in(200, r#"{"success":true}"#).await;
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
+        assert_eq!(c.verify("tok").await, Verdict::Failed);
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap();
+        assert_eq!(c.verify("tok").await, Verdict::Passed);
     }
 
     #[tokio::test]

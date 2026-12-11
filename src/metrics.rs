@@ -198,7 +198,7 @@ lazy!(RETENTION_DEAD_LOGS: IntGaugeVec = register_int_gauge_vec!("vlpds_retentio
 
 lazy!(SIGNUPS: IntCounterVec = register_int_counter_vec!("vlpds_signups_total", "Sign-up attempts (createAccount, the OAuth sign-up form) by result: created, or refused for invite (missing or unusable invite code), email_policy (unsupported or disposable address), handle_policy (reserved or inappropriate handle), taken (handle or email already in use), invalid (other bad input), error (server-side failure)", &["result"]));
 lazy!(PENDING_SIGNUPS: IntCounterVec = register_int_counter_vec!("vlpds_pending_signups_total", "Sign-ups waiting for their email (--require-email-confirmation) by event: started, confirmed (the account was created), failed (its creation was refused), mail_refused (a code mail over a mail budget), locked (too many wrong codes), expired, cancelled, replaced (the same browser signed up again), error", &["event"]));
-lazy!(SIGNUP_CAPTCHAS: IntCounterVec = register_int_counter_vec!("vlpds_signup_captchas_total", "CAPTCHA tokens checked for a sign-up (--signup-captcha) by result: passed, failed (missing, spent or not the widget's), unavailable (the provider couldn't be reached or refused the server's settings; the sign-up was refused)", &["result"]));
+lazy!(SIGNUP_CAPTCHAS: IntCounterVec = register_int_counter_vec!("vlpds_signup_captchas_total", "CAPTCHA tokens checked for a sign-up (--signup-captcha) by result: passed, missing (no token), failed (spent, not the widget's, or solved on a hostname not in --captcha-hostnames), unavailable (the provider couldn't be reached or refused the server's settings; the sign-up was refused)", &["result"]));
 lazy!(SIGNUP_CLUSTER_BUDGET_ERRORS: IntCounter = register_int_counter!("vlpds_signup_cluster_budget_errors_total", "CAPTCHA sign-ups let through without spending signup-cluster-hour and signup-cluster-day because their bucket objects couldn't be read or written"));
 lazy!(ACCOUNT_EVENTS: IntCounterVec = register_int_counter_vec!("vlpds_account_events_total", "Account lifecycle events: created (sign-ups and migrations in; not vlpds.admin.bulkCreate), deleted, deactivated, reactivated", &["event"]));
 lazy!(ACCOUNT_DELETIONS: IntCounterVec = register_int_counter_vec!("vlpds_account_deletions_total", "Accounts deleted, by reason: user (deleteAccount with an emailed token), admin (com.atproto.admin.deleteAccount), delete_after (the sweep, once a deactivated account's deleteAfter passed)", &["reason"]));
@@ -544,7 +544,7 @@ static LABELLED_COUNTERS: &[(&LazyLock<IntCounterVec>, &[&str])] = &[
         &PENDING_SIGNUPS,
         &["started", "confirmed", "failed", "mail_refused", "locked", "expired", "cancelled", "replaced", "error"],
     ),
-    (&SIGNUP_CAPTCHAS, &["passed", "failed", "unavailable"]),
+    (&SIGNUP_CAPTCHAS, &["passed", "missing", "failed", "unavailable"]),
     (&ACCOUNT_EVENTS, &["created", "deleted", "deactivated", "reactivated"]),
     (&ACCOUNT_DELETIONS, &["user", "admin", "delete_after"]),
     (&OAUTH_CONSENTS, &["full", "narrowed", "denied", "refused"]),

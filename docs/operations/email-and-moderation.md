@@ -216,12 +216,14 @@ as `captchaToken`, and `describeServer` gives `"vlpds": {"signupCaptcha": {"prov
 for an app that renders the widget itself.
 
 The token is checked with the provider's siteverify after createAccount's checks and before the
-sign-up is held or mailed. A failed one gets 400 `CaptchaFailed`. A provider that can't be reached,
-answers an error, or refuses the secret gets 503 `CaptchaUnavailable` ("try again"): the check fails
-closed. A passkey sign-up's token is checked at its first step, once. Sign-ups the CAPTCHA let in
+sign-up is held or mailed. With `--captcha-hostnames` (comma-separated), it passes only when solved
+on one of those pages: list this server's hostname and any site that calls `startSignup` from its own
+page. No token gets 400 `CaptchaRequired`, a failed one 400 `CaptchaFailed`. A provider that can't
+be reached, answers an error, or refuses the secret gets 503 `CaptchaUnavailable` ("try again"): the
+check fails closed. The cluster caps answer 429 `RateLimitExceeded`. A passkey sign-up's token is checked at its first step, once. Sign-ups the CAPTCHA let in
 spend `signup-cluster-hour` (50) and `signup-cluster-day` (200), counted for the whole cluster
 ([Rate limits](rate-limits.md#the-buckets)). `vlpds_signup_captchas_total{result}` counts the
-checks: passed, failed, unavailable.
+checks: passed, missing, failed, unavailable.
 
 For a manual run, use the provider's test keys: Turnstile's site key `1x00000000000000000000AA` with
 secret `1x0000000000000000000000000000000AA` always passes, and secret

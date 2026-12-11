@@ -2620,7 +2620,7 @@ async fn passkey_signup_start(
         Some(c) if v.invite_code.trim().is_empty() => {
             let verdict = match captcha {
                 CaptchaProof::Token(t) => c.verify(&t).await,
-                CaptchaProof::None | CaptchaProof::Passed => Verdict::Failed,
+                CaptchaProof::None | CaptchaProof::Passed => Verdict::Missing,
             };
             if let Err(e) = super::pending_signup::check_captcha(verdict) {
                 return signup_page(app, &flow, &v, Some(&e.message), e.status);

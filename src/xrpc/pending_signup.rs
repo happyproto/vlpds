@@ -74,7 +74,8 @@ pub(super) const MAIL_LATER: &str =
 pub(super) const EMAIL_WAITING: &str = "A sign-up with this email is already waiting for its confirmation. Open the link in that email to finish it, or try again in a day.";
 const TOO_MANY_SIGNUPS: &str = "Too many sign-ups from your network. Please try again later.";
 const TOO_MANY_SIGNUPS_NOW: &str = "Too many sign-ups right now. Please try again later.";
-const CAPTCHA_FAILED: &str = "Please complete the CAPTCHA and try again.";
+const CAPTCHA_MISSING: &str = "Please complete the CAPTCHA.";
+const CAPTCHA_FAILED: &str = "The CAPTCHA didn't pass. Please try it again.";
 const CAPTCHA_UNAVAILABLE: &str = "We couldn't check the CAPTCHA right now. Please try again.";
 
 pub(super) fn wrong_code(left: u32) -> String {
@@ -356,6 +357,7 @@ fn too_many(message: &str) -> XrpcError {
 pub(super) fn check_captcha(v: Verdict) -> XResult<()> {
     match v {
         Verdict::Passed => Ok(()),
+        Verdict::Missing => Err(XrpcError::bad("CaptchaRequired", CAPTCHA_MISSING)),
         Verdict::Failed => Err(XrpcError::bad("CaptchaFailed", CAPTCHA_FAILED)),
         Verdict::Unavailable => Err(XrpcError {
             status: StatusCode::SERVICE_UNAVAILABLE,
@@ -422,7 +424,7 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
     };
     if let Some(c) = captcha {
         let verdict = match s.captcha {
-            CaptchaProof::None => Verdict::Failed,
+            CaptchaProof::None => Verdict::Missing,
             CaptchaProof::Token(t) => c.verify(&t).await,
             CaptchaProof::Passed => Verdict::Passed,
         };
