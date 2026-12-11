@@ -1,0 +1,364 @@
+/* HappyProto's OAuth pages in HappyUI. Every rule is scoped to body > main,
+   which only the OAuth pages have; account.css styles the account app. */
+
+body:has(> main) {
+  min-height: 100vh;
+  display: grid;
+  place-items: center;
+  background: var(--hv-bg);
+  color: var(--hv-fg);
+  font: var(--hv-text-sm) / 1.4 var(--hv-font-sans);
+}
+body > main {
+  --paper: var(--hv-bg);
+  --sheet: var(--hv-surface);
+  --ink: var(--hv-fg);
+  --ink2: var(--hv-muted);
+  --ink3: var(--hv-muted);
+  --rule: var(--hv-border);
+  --accent: var(--hv-accent);
+  --accent-ink: var(--hv-accent-surface-fg);
+  --amber: var(--hv-warning-text);
+  --danger: var(--hv-danger-text);
+  --focus: var(--hv-focus);
+  width: 100%;
+  max-width: 26rem;
+  margin: 0 auto;
+  padding: var(--hv-space-8) var(--hv-space-6);
+}
+body > main:has(ul.rows, table) {
+  max-width: 34rem;
+}
+
+body > main .brand {
+  gap: var(--hv-space-2-5);
+  margin: 0 0 var(--hv-space-8);
+  font-size: 20px;
+  font-weight: 700;
+  letter-spacing: -0.02em;
+}
+body > main .brand img {
+  height: 28px;
+}
+body > main .brand > span,
+body > main .brand > .gh {
+  display: none;
+}
+
+body > main .card {
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: none;
+  box-shadow: none;
+}
+body > main .strata {
+  display: none;
+}
+
+body > main h1 {
+  margin: 0 0 var(--hv-space-2);
+  font-size: var(--hv-text-page);
+  font-weight: 400;
+  line-height: 1.2;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+body > main h2 {
+  font-size: var(--hv-text-md);
+  font-weight: 500;
+}
+body > main p {
+  text-wrap: pretty;
+}
+body > main b {
+  font-weight: 500;
+}
+body > main .muted,
+body > main .or {
+  color: var(--hv-muted);
+  font-size: var(--hv-text-sm);
+}
+body > main .hint {
+  color: var(--hv-muted);
+  font-size: var(--hv-text-xs);
+  margin-top: var(--hv-space-2);
+}
+body > main a {
+  color: var(--hv-accent);
+  text-decoration: none;
+}
+body > main a:hover {
+  text-decoration: underline;
+}
+
+body > main .client {
+  gap: var(--hv-space-1);
+  margin: var(--hv-space-6) 0;
+  padding: var(--hv-space-3) var(--hv-space-4);
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+}
+body > main .client b {
+  font-size: var(--hv-text-sm);
+  font-weight: 500;
+}
+body > main .client code,
+body > main .acct .who .muted {
+  font: var(--hv-text-2xs) / 1.4 var(--hv-font-mono);
+  color: var(--hv-muted);
+}
+
+body > main label {
+  margin: var(--hv-space-4) 0 var(--hv-space-2);
+  font: var(--hv-text-xs) / 1.4 var(--hv-font-mono);
+  color: var(--hv-fg);
+}
+body > main label.check {
+  font-family: var(--hv-font-sans);
+  font-size: var(--hv-text-sm);
+}
+body > main input[type="text"],
+body > main input[type="password"],
+body > main input[type="email"] {
+  min-height: var(--hv-control-h);
+  padding: var(--hv-space-2) var(--hv-space-3);
+  border: 1px solid var(--hv-input-border);
+  border-radius: var(--hv-radius);
+  background: var(--hv-bg);
+  color: var(--hv-fg);
+  font: var(--hv-text-sm) / 1.4 var(--hv-font-mono);
+}
+body > main input:focus-visible {
+  outline: 2px solid var(--hv-focus);
+  outline-offset: 0;
+}
+body > main input.code {
+  font: 400 22px / 1.2 var(--hv-font-mono);
+}
+body > main .affix span,
+body > main .affix select {
+  border-color: var(--hv-input-border);
+  border-radius: 0 var(--hv-radius) var(--hv-radius) 0;
+  background: var(--hv-surface);
+  color: var(--hv-muted);
+  font-family: var(--hv-font-mono);
+}
+body > main .affix input {
+  border-radius: var(--hv-radius) 0 0 var(--hv-radius);
+}
+
+body > main button,
+body > main a.fedbtn {
+  min-height: var(--hv-control-h);
+  padding: var(--hv-space-2-5);
+  border: 1px solid var(--hv-raised);
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-raised);
+  color: var(--hv-muted);
+  font: 400 var(--hv-text-xs) / 14px var(--hv-font-sans);
+  transition: background var(--hv-duration), border-color var(--hv-duration), color var(--hv-duration);
+}
+body > main button:hover,
+body > main a.fedbtn:hover {
+  border-color: var(--hv-border);
+  background: var(--hv-surface);
+  color: var(--hv-fg);
+  text-decoration: none;
+}
+body > main button.primary {
+  border-color: var(--hv-accent-surface);
+  background: var(--hv-accent-surface);
+  color: var(--hv-accent-surface-fg);
+}
+body > main button.primary:hover {
+  border-color: var(--hv-accent-fill);
+  background: var(--hv-accent-fill);
+  color: var(--hv-accent-fg);
+  filter: none;
+}
+body > main button.danger {
+  border-color: var(--hv-danger);
+  color: var(--hv-danger-text);
+}
+body > main button.danger:hover {
+  background: var(--hv-danger);
+  color: var(--hv-raised);
+}
+body > main button.link {
+  min-height: 0;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--hv-accent);
+  font: inherit;
+  text-decoration: none;
+}
+body > main .row {
+  margin-top: var(--hv-space-6);
+}
+body > main .row > button {
+  flex: 1;
+}
+body > main .acct .row > button,
+body > main .acct button {
+  flex: none;
+}
+
+body > main .err,
+body > main .note,
+body > main .warn {
+  padding: 0 0 0 var(--hv-space-2-5);
+  border: 0;
+  border-left: 2px solid var(--hv-danger);
+  border-radius: 0;
+  background: none;
+  font: var(--hv-text-xs) / 16px var(--hv-font-mono);
+}
+body > main .err {
+  color: var(--hv-danger-text);
+}
+body > main .note {
+  border-left-color: var(--hv-accent);
+  color: var(--hv-fg);
+}
+body > main .warn {
+  border-left-color: var(--hv-warning);
+  color: var(--hv-fg);
+}
+
+body > main .alt,
+body > main .sep {
+  border-top-color: var(--hv-border);
+}
+body > main .alt {
+  margin-top: var(--hv-space-6);
+  padding-top: var(--hv-space-3);
+  color: var(--hv-muted);
+  font-size: var(--hv-text-sm);
+}
+body > main details.alt-code summary,
+body > main details.raw summary {
+  color: var(--hv-muted);
+  font-size: var(--hv-text-xs);
+}
+
+body > main .acct {
+  padding: var(--hv-space-3) var(--hv-space-4);
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+}
+
+body > main p.lead {
+  margin: var(--hv-space-6) 0 var(--hv-space-3);
+  font: var(--hv-text-xs) / 1.4 var(--hv-font-mono);
+}
+body > main ul.rows {
+  border-top-color: var(--hv-border);
+}
+body > main ul.rows > li {
+  gap: var(--hv-space-3);
+  padding: var(--hv-space-3) 0;
+  border-bottom-color: var(--hv-border);
+}
+body > main ul.rows > li > input[type="checkbox"] {
+  width: 16px;
+  height: 16px;
+  accent-color: var(--hv-accent-fill);
+}
+body > main .cb {
+  width: 16px;
+  height: 16px;
+  background: var(--hv-muted);
+}
+body > main .cb:after {
+  border-color: var(--hv-bg);
+}
+body > main .rl {
+  font-weight: 500;
+}
+body > main .rs,
+body > main .rn,
+body > main ul.dl {
+  font: var(--hv-text-2xs) / 1.5 var(--hv-font-mono);
+  color: var(--hv-muted);
+}
+body > main ul.dl code,
+body > main ul.raw li {
+  font-family: var(--hv-font-mono);
+  font-size: var(--hv-text-2xs);
+}
+body > main ul.dl .v {
+  color: var(--hv-fg);
+  font-size: var(--hv-text-2xs);
+  font-weight: 400;
+}
+body > main ul.dl > li {
+  border-top-color: var(--hv-divider);
+}
+body > main .tag,
+body > main .src {
+  padding: 0 var(--hv-space-2-5);
+  border: 0;
+  border-radius: var(--hv-radius-pill);
+  font: var(--hv-text-xs) / 20px var(--hv-font-sans);
+  vertical-align: 0;
+}
+body > main .tag.t1 {
+  background: var(--hv-danger-surface);
+  color: var(--hv-danger-text);
+}
+body > main .tag.t2 {
+  background: var(--hv-warning-surface);
+  color: var(--hv-warning-text);
+}
+body > main .src {
+  background: var(--hv-raised);
+  color: var(--hv-muted);
+}
+body > main .quote {
+  border-left-color: var(--hv-divider);
+}
+body > main ul.raw {
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+  color: var(--hv-muted);
+}
+body > main ul.raw li.gh {
+  font-family: var(--hv-font-sans);
+  color: var(--hv-fg);
+}
+body > main td {
+  border-top-color: var(--hv-border);
+}
+
+/* The sign-up page's CAPTCHA (Turnstile's widget is 300 by 65). */
+body > main .captcha {
+  min-height: 65px;
+  margin: var(--hv-space-4) 0 0;
+}
+
+body > main nav.bl {
+  margin-top: var(--hv-space-8);
+  gap: var(--hv-space-1) var(--hv-space-4);
+  font-size: var(--hv-text-xs);
+}
+body > main nav.bl a {
+  color: var(--hv-muted);
+}
+
+@media (max-width: 480px) {
+  body > main {
+    padding: var(--hv-space-6) var(--hv-space-4);
+  }
+}
+@media (max-width: 720px) {
+  body > main input[type="text"],
+  body > main input[type="password"],
+  body > main input[type="email"] {
+    font-size: 16px;
+  }
+}
