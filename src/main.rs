@@ -595,6 +595,11 @@ struct Args {
     /// /brand/favicon. Unset: vlpds's.
     #[arg(long, env = "VLPDS_FAVICON_FILE")]
     favicon_file: Option<std::path::PathBuf>,
+    /// Stylesheet (UTF-8, at most 64 KiB) read at startup and added after
+    /// the branding rules on the OAuth pages, inside their hashed <style>,
+    /// and in /brand/brand.css for the landing, account and /migrate pages.
+    #[arg(long, env = "VLPDS_BRAND_CSS_FILE")]
+    brand_css_file: Option<std::path::PathBuf>,
     /// Accent color, #rrggbb: buttons, links and focus marks on the branded
     /// pages, and email's (falls back to VLPDS_EMAIL_PRIMARY_COLOR, then
     /// PDS_PRIMARY_COLOR; email's default #067df7). Text on it is black or
@@ -1943,6 +1948,7 @@ fn brand_settings_with(args: &Args, env: impl Fn(&str) -> Option<String>) -> vlp
         support_url: args.support_url.clone(),
         terms_of_service_url: args.terms_of_service_url.clone(),
         privacy_policy_url: args.privacy_policy_url.clone(),
+        css_file: args.brand_css_file.clone(),
     }
     .with_fallbacks(env)
 }

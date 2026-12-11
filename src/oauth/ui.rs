@@ -1797,6 +1797,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_operator_stylesheet_follows_the_branding_rules_under_the_same_hash() {
+        let css = "main{margin:0 auto}\n.brand>span,.brand>.gh{display:none}";
+        let br = Brand::new(
+            crate::brand::Parts { css: Some(css.as_bytes().to_vec()), ..Default::default() },
+            "https://x.example",
+        )
+        .unwrap();
+        let html = error(&br, "Oops", "x");
+        let st = styles(&html);
+        assert_eq!(st.len(), 2);
+        assert!(st[1].ends_with(&format!("\n{css}")), "{}", st[1]);
+        let policy = csp(&br, &[]);
+        assert!(policy.contains(&format!("style-src 'sha256-{}' 'sha256-{}';", sha(st[0]), sha(st[1]))), "{policy}");
+        assert!(html.contains(&format!("<div class=\"brand\">{MARK}vlpds")), "{html}");
+    }
+
+    #[test]
     fn a_logo_without_a_name_is_labelled_by_the_host() {
         let br = Brand::new(
             crate::brand::Parts { logo: Some(crate::brand::tests::png(4)), ..Default::default() },
