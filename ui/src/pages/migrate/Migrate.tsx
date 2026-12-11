@@ -1163,6 +1163,11 @@ function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; upd
   const [taken, setTaken] = useState(false)
   const [email, setEmail] = useState('')
   const problem = error instanceof XrpcError ? confirmProblem(error) : null
+  const deadline = useLoad<string | null>(
+    () => newPds.call<{ deletionScheduledAt?: string }>('com.atproto.server.getSession').then((s) => s.deletionScheduledAt ?? null),
+    [],
+  )
+  const by = deadline.data ? new Date(deadline.data).toLocaleDateString(undefined, { month: 'long', day: 'numeric', year: 'numeric' }) : null
 
   const attempt = async (what: 'confirm' | 'resend' | 'email', work: () => Promise<void>) => {
     setBusy(what)
@@ -1222,10 +1227,11 @@ function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; upd
 
   return (
     <Card
-      title="Confirm your email"
+      title="Check your email"
       sub={
         <>
-          Enter the code we sent to {saved.email}. Until you do, your account on {hostOf(saved.oldPds)} stays the one that works.
+          We sent a code to {saved.email}. Enter it {by ? <>by {by}</> : 'within 7 days'} to finish moving your account here; until then your account
+          stays on your current server. If you don't confirm in time, the move is cancelled.
         </>
       }
     >

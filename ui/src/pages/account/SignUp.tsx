@@ -1,6 +1,7 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useCaptcha } from '../../components/Captcha'
 import { BrandFooter, DomainAffix, ErrorNotice, Field, Notice, Spinner, Topbar } from '../../components/ui'
+import { brand } from '../../lib/brand'
 import { domainOf } from '../../lib/domains'
 import { safeNext } from '../../lib/groups'
 import { useLoad } from '../../lib/hooks'
@@ -137,7 +138,7 @@ export function SignUp() {
           <div className="inner">
             <form onSubmit={submit}>
               <h1>Create an account</h1>
-              <p className="sub">Your repository, handle and keys live on {location.hostname}. You can move to another server later.</p>
+              <p className="sub">Your repository, handle and keys live on {brand.name ?? location.hostname}. You can move to another server later.</p>
               {d.error ? <Notice kind="err">Server info unavailable; try again shortly.</Notice> : null}
               {problem ? <Notice kind="err">{CAPTCHA_COPY[problem]}</Notice> : <ErrorNotice error={error} />}
               <Field label="Handle" hint="3 to 18 letters, digits or hyphens. You can switch to your own domain later.">
