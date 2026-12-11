@@ -1,5 +1,6 @@
 import { useState, type FormEvent } from 'react'
 import { Confirm, CopyText, DomainAffix, Empty, ErrorNotice, Field, Loading, Notice, PageHead, Panel, saveBlob, Spinner } from '../../components/ui'
+import { serverName } from '../../lib/brand'
 import { domainOf } from '../../lib/domains'
 import { fmtTime, short } from '../../lib/format'
 import {
@@ -93,7 +94,7 @@ export function GroupsHome() {
     <>
       <PageHead
         title="Groups"
-        desc={`Groups you belong to, on ${location.hostname} and on other servers. A group is an account of its own, with no password: its members run it, each as far as their roles allow.`}
+        desc={`Groups you belong to, on ${serverName} and on other servers. A group is an account of its own, with no password: its members run it, each as far as their roles allow.`}
       />
       <Inbox />
       <Panel title="Your groups" id="groups" flush={groups.length > 0}>
