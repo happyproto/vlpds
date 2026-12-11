@@ -752,12 +752,14 @@ html [id="root"] .signin .row > a.small,
 html [id="root"] .signin .row > .btn.quiet {
   font-size: 12px;
 }
-html [id="root"] .signin .btn.quiet {
+html [id="root"] .signin .btn.quiet,
+html [id="root"] .mig .btn.quiet {
   min-height: 0;
   padding: 2px 0;
   background: transparent;
 }
-html [id="root"] .signin .btn.quiet:hover:not(:disabled) {
+html [id="root"] .signin .btn.quiet:hover:not(:disabled),
+html [id="root"] .mig .btn.quiet:hover:not(:disabled) {
   background: transparent;
   text-decoration: underline;
 }
