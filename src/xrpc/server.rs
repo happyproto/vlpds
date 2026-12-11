@@ -1495,6 +1495,9 @@ pub(super) struct CreateAccountIn {
     pub email: Option<String>,
     pub password: Option<String>,
     pub invite_code: Option<String>,
+    /// In place of an invite code, for an account moving in, when the
+    /// server takes a CAPTCHA (`--signup-captcha`).
+    pub captcha_token: Option<String>,
     pub did: Option<String>,
     pub plc_op: Option<J>,
     /// Put first in the new DID's rotation keys.
@@ -1530,7 +1533,8 @@ pub(super) struct CreateAccountIn {
     /// account was created (a pending sign-up).
     #[serde(skip)]
     pub code_confirmed: bool,
-    /// A pending sign-up that passed a CAPTCHA needs no invite code.
+    /// A pending sign-up, or an account moving in, that passed a CAPTCHA
+    /// needs no invite code.
     #[serde(skip)]
     pub admission: crate::captcha::Admission,
     /// A group's founder (`--groups`): the account is a group, created with
@@ -1563,7 +1567,7 @@ async fn create_account(
     State(app): AppState,
     super::moderation::ClientIp(ip): super::moderation::ClientIp,
     headers: HeaderMap,
-    Json(inp): Json<CreateAccountIn>,
+    Json(mut inp): Json<CreateAccountIn>,
 ) -> XResult<Json<J>> {
     const LXM: &str = "com.atproto.server.createAccount";
     let requester = super::authn::optional_service_auth(&app, &headers, LXM).await?;
@@ -1578,9 +1582,30 @@ async fn create_account(
     if app.config.require_email_confirmation && inp.did.is_none() && !admin_basic_auth(&app, &headers) {
         return Err(signup_elsewhere(&app));
     }
+    let invited = inp.invite_code.as_deref().is_some_and(|c| !c.trim().is_empty());
+    if let (Some(captcha), Some(did), false) = (&app.config.signup_captcha, inp.did.as_deref(), invited) {
+        // the DID's own service auth first, so no one else's request reaches the provider
+        if requester.as_ref().map(|r| r.iss.as_str()) != Some(did) {
+            return Err(XrpcError::auth(&format!("Missing auth to create account with did: {did}")));
+        }
+        let token = inp.captcha_token.take().unwrap_or_default();
+        super::pending_signup::check_captcha(captcha.verify(&token).await)?;
+        super::pending_signup::check_signup_ip()?;
+        inp.admission = crate::captcha::Admission::Captcha;
+    }
     let acct = create_account_inner(&app, inp, requester.as_ref().map(|r| r.iss.as_str())).await?;
     let (access, refresh) = create_session_tokens(&app, &acct.did, None, false, None, None, ip).await?;
     let mut out = json!({"handle": acct.handle, "did": acct.did, "accessJwt": access, "refreshJwt": refresh});
+    if awaits_email(&acct) {
+        let sent = match mail_confirmation(&app, &acct.did).await {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::info!(did = %acct.did, "no confirmation mail for an account moving in: {}", e.message);
+                false
+            }
+        };
+        out["vlpds"] = json!({"emailConfirmationRequired": true, "emailSent": sent});
+    }
     if let Some(doc) = account_did_doc(&app, &acct).await {
         out["didDoc"] = doc;
     }
@@ -1659,6 +1684,20 @@ fn signup_refusal(e: &XrpcError) -> &'static str {
     }
 }
 
+/// An account moved in on a CAPTCHA rather than an invite: its email holds
+/// no claim (another account may take the address) and activateAccount
+/// waits for it to be confirmed.
+const CONFIRM_TO_ACTIVATE: &str = "confirmEmailToActivate";
+/// activateAccount was asked while the email waited: confirming activates.
+const ACTIVATE_ON_CONFIRM: &str = "activateOnEmailConfirm";
+
+pub(super) fn awaits_email(a: &Account) -> bool {
+    a.extra.get(CONFIRM_TO_ACTIVATE).is_some_and(|v| v.as_bool() == Some(true))
+}
+
+/// Where the cluster's sign-up caps record an account moving in.
+const MIGRATE_IN_ROUTE: &str = "com.atproto.server.createAccount";
+
 async fn create_account_checked(
     app: &App,
     inp: CreateAccountIn,
@@ -1690,6 +1729,7 @@ async fn create_account_checked(
     if app.config.invite_required && invite.is_none() && !operator && inp.admission.is_invite() {
         return Err(XrpcError::bad("InvalidInviteCode", "No invite code provided"));
     }
+    let unclaimed_email = inp.did.is_some() && !inp.admission.is_invite();
     // the request's spelling, echoed in "Email already taken" as the reference does
     let email_input = inp.email.as_deref().map(str::trim).unwrap_or_default().to_string();
     // a controlled account has none: its mail goes to a controller; a
@@ -1740,6 +1780,9 @@ async fn create_account_checked(
             super::identity::check_new_handle(app, &handle, d).await?;
             if account_if_exists(app, d).await?.is_some() {
                 return Err(invalid_request("Account already exists"));
+            }
+            if inp.admission == crate::captcha::Admission::Captcha {
+                super::pending_signup::spend_cluster_caps(app, MIGRATE_IN_ROUTE).await?;
             }
             (d.to_string(), true)
         }
@@ -1811,8 +1854,8 @@ async fn create_account_checked(
         claim_handle(app, &handle, &did),
         async {
             match &email {
-                Some(e) => claim_email(app, e, &did).await,
-                None => Ok(true),
+                Some(e) if !unclaimed_email => claim_email(app, e, &did).await,
+                _ => Ok(true),
             }
         },
         hash,
@@ -1913,6 +1956,9 @@ async fn create_account_checked(
     }
     if let Some(code) = &invite {
         set_extra(&mut acct, "invitedBy", json!(code));
+    }
+    if unclaimed_email {
+        set_extra(&mut acct, CONFIRM_TO_ACTIVATE, json!(true));
     }
     if let Some(c) = &controllers {
         set_extra(&mut acct, super::controlled::CONTROLLERS, json!(c));
@@ -2753,19 +2799,36 @@ async fn activate_account(State(app): AppState, Auth(creds): Auth) -> XResult<St
     let did = full_access(&creds)?;
     let acct = app.account(&did).await.map_err(|_| XrpcError::bad("AccountNotFound", "user not found"))?;
     assert_valid_did_doc(&app, &acct).await?;
+    if awaits_email(&acct) && !acct.email_confirmed {
+        update_account(&app, &did, false, false, |a| {
+            set_extra(a, ACTIVATE_ON_CONFIRM, json!(true));
+            Ok(())
+        })
+        .await?;
+        return Err(XrpcError::bad("EmailConfirmationRequired", EMAIL_TO_ACTIVATE));
+    }
+    activate(&app, &did).await?;
+    Ok(StatusCode::OK)
+}
+
+const EMAIL_TO_ACTIVATE: &str =
+    "Confirm your email address to finish moving your account. It's activated as soon as you do.";
+
+async fn activate(app: &App, did: &str) -> XResult<()> {
     // #account, #identity and #sync (reference sequenceAccountActivation)
-    app.mutate_account(&did, true, true, true, |a| {
+    app.mutate_account(did, true, true, true, |a| {
         if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
             return Err(XrpcError::bad("AccountNotFound", "user not found"));
         }
         set_extra(a, "deactivatedAt", J::Null);
         set_extra(a, "deleteAfter", J::Null);
+        set_extra(a, ACTIVATE_ON_CONFIRM, J::Null);
         recompute_status(a);
         Ok(true)
     })
     .await?;
     crate::metrics::ACCOUNT_EVENTS.with_label_values(&["reactivated"]).inc();
-    Ok(StatusCode::OK)
+    Ok(())
 }
 
 const WRONG_PDS: &str = "DID document atproto_pds service endpoint does not match PDS public url";
@@ -3223,15 +3286,20 @@ pub fn spawn_reserved_key_gc(app: Arc<App>) -> tokio::task::JoinHandle<()> {
 
 async fn request_email_confirmation(State(app): AppState, Auth(creds): Auth) -> XResult<StatusCode> {
     let did = standard_or_oauth_account(&creds, "email", "manage")?;
+    mail_confirmation(&app, &did).await?;
+    Ok(StatusCode::OK)
+}
+
+async fn mail_confirmation(app: &App, did: &str) -> XResult<()> {
     {
         use crate::ratelimit::*;
-        check(&[&REQUEST_EMAIL_CONFIRMATION_DAY, &REQUEST_EMAIL_CONFIRMATION_HOUR], &did, 1)?;
+        check(&[&REQUEST_EMAIL_CONFIRMATION_DAY, &REQUEST_EMAIL_CONFIRMATION_HOUR], did, 1)?;
     }
-    let (_, email) = mailable_account(&app, &did).await?;
-    let permit = mail_permit(&app, Some(&did), &email, "confirm_email", true).await?;
-    let token = create_email_token(&app, &did, "confirm_email").await?;
-    deliver(&app, permit, &email, crate::mail::Email::ConfirmEmail { token: &token });
-    Ok(StatusCode::OK)
+    let (_, email) = mailable_account(app, did).await?;
+    let permit = mail_permit(app, Some(did), &email, "confirm_email", true).await?;
+    let token = create_email_token(app, did, "confirm_email").await?;
+    deliver(app, permit, &email, crate::mail::Email::ConfirmEmail { token: &token });
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -3254,15 +3322,37 @@ async fn confirm_email(
         return Err(XrpcError::bad("InvalidEmail", "invalid email"));
     }
     assert_email_token(&app, &did, "confirm_email", &inp.token).await?;
+    let claiming = awaits_email(&acct);
+    let email = acct.email.clone().unwrap_or_default();
+    if claiming && !claim_email(&app, &email, &did).await? {
+        return Err(invalid_request(EMAIL_IN_USE));
+    }
     delete_email_tokens(&app, &did, &["confirm_email"]).await?;
-    update_account(&app, &did, false, false, move |a| {
+    let confirmed = update_account(&app, &did, false, false, move |a| {
         a.email_confirmed = true;
         set_extra(a, "emailConfirmedAt", json!(vlatproto::events::now_rfc3339()));
+        a.extra.remove(CONFIRM_TO_ACTIVATE);
         Ok(())
     })
-    .await?;
+    .await;
+    if let Err(e) = confirmed {
+        if claiming {
+            release_email(&app, &email, &did).await;
+        }
+        return Err(e);
+    }
+    if claiming && acct.extra.get(ACTIVATE_ON_CONFIRM).is_some_and(|v| v.as_bool() == Some(true)) {
+        // the move asked to finish while it waited
+        let acct = app.account(&did).await?;
+        match assert_valid_did_doc(&app, &acct).await {
+            Ok(()) => activate(&app, &did).await?,
+            Err(e) => tracing::info!(%did, "confirmed, not activated: {}", e.message),
+        }
+    }
     Ok(StatusCode::OK)
 }
+
+const EMAIL_IN_USE: &str = "This email address is already in use, please use a different email.";
 
 async fn request_email_update(State(app): AppState, Auth(creds): Auth) -> XResult<Json<J>> {
     let did = full_or_oauth_account(&creds, "email", "manage")?;
@@ -3291,8 +3381,9 @@ pub(super) async fn set_email(app: &App, did: &str, email: &str) -> XResult<()> 
     if acct.email.as_deref() == Some(email.as_str()) {
         return Ok(());
     }
-    if !claim_email(app, &email, did).await? {
-        return Err(invalid_request("This email address is already in use, please use a different email."));
+    // an account moved in on a CAPTCHA claims its address once it's confirmed
+    if !awaits_email(&acct) && !claim_email(app, &email, did).await? {
+        return Err(invalid_request(EMAIL_IN_USE));
     }
     let new = email.clone();
     let res = app
@@ -3798,7 +3889,7 @@ struct HandleAvailabilityQ {
     email: Option<String>,
 }
 
-async fn handle_available(app: &App, handle: &str) -> XResult<bool> {
+pub(super) async fn handle_available(app: &App, handle: &str) -> XResult<bool> {
     if ensure_no_slur(handle).is_err() || ensure_service_handle(app, handle, false).is_err() {
         return Ok(false);
     }

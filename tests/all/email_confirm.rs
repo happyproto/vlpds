@@ -56,7 +56,7 @@ pub(crate) async fn code_of(s: &Srv, email: &str) -> String {
 }
 
 /// The newest sign-up mail's link, as a path.
-async fn link_of(s: &Srv, email: &str) -> String {
+pub(crate) async fn link_of(s: &Srv, email: &str) -> String {
     let mails = dev_mail(s, email).await;
     let body =
         mails.last().unwrap_or_else(|| panic!("no sign-up mail to {email}"))["body"].as_str().unwrap().to_string();
