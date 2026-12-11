@@ -38,3 +38,6 @@ export function readBrand(doc: Pick<Document, 'getElementById'>): Brand {
 }
 
 export const brand = typeof document === 'undefined' ? VLPDS : readBrand(document)
+
+/** What pages call this server: the operator's name, else the host. */
+export const serverName = brand.name ?? (typeof location === 'undefined' ? '' : location.hostname)
