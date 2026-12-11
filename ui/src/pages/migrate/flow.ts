@@ -13,13 +13,14 @@ export type Tokens = { accessJwt: string; refreshJwt: string }
 
 // ---------------------------------------------------------------- persistence
 
-export type StepId = 'find' | 'signin' | 'check' | 'handle' | 'create' | 'copy' | 'backup' | 'identity' | 'finish' | 'done'
+export type StepId = 'find' | 'signin' | 'check' | 'handle' | 'create' | 'confirm' | 'copy' | 'backup' | 'identity' | 'finish' | 'done'
 export const STEPS: { id: StepId; label: string }[] = [
   { id: 'find', label: 'Find your account' },
   { id: 'signin', label: 'Sign in where you are now' },
   { id: 'check', label: 'Pre-flight checks' },
   { id: 'handle', label: 'Choose your handle' },
   { id: 'create', label: 'Create your account here' },
+  { id: 'confirm', label: 'Confirm your email' },
   { id: 'copy', label: 'Copy your data' },
   { id: 'backup', label: 'Back up (optional)' },
   { id: 'identity', label: 'Move your identity' },
@@ -37,6 +38,11 @@ export type Saved = {
   email?: string
   invite?: string
   created?: boolean
+  /** Created with a CAPTCHA: it activates only once its email is confirmed. */
+  emailPending?: boolean
+  /** The confirmation email was held back when the account was created. */
+  emailUnsent?: boolean
+  emailConfirmed?: boolean
   repoDone?: boolean
   blobsDone?: boolean
   prefsDone?: boolean

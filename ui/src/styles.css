@@ -462,6 +462,13 @@ input.code {
   margin-top: 4px;
   accent-color: var(--accent);
 }
+.captcha {
+  margin: 0 0 14px;
+  min-height: 65px;
+}
+.captcha[hidden] {
+  display: none;
+}
 .row {
   display: flex;
   gap: 10px;
