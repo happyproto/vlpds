@@ -595,7 +595,7 @@ struct Args {
     /// /brand/favicon. Unset: vlpds's.
     #[arg(long, env = "VLPDS_FAVICON_FILE")]
     favicon_file: Option<std::path::PathBuf>,
-    /// Stylesheet (UTF-8, at most 64 KiB) read at startup and added after
+    /// Stylesheet (UTF-8, at most 128 KiB) read at startup and added after
     /// the branding rules on the OAuth pages, inside their hashed <style>,
     /// and in /brand/brand.css for the landing, account and /migrate pages.
     #[arg(long, env = "VLPDS_BRAND_CSS_FILE")]
