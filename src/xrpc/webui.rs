@@ -314,7 +314,7 @@ Your handle, followers and posts come with you."
         noindex: false,
         branded: true,
     };
-    shell_with(&app, StatusCode::OK, &head, if app.config.dev_mode { MIGRATE_CSP_DEV } else { MIGRATE_CSP })
+    shell_with(&app, StatusCode::OK, &head, &migrate_csp(&app))
 }
 
 /// The page's slug as DocsApp reads it (`/docs` is the overview).
@@ -355,14 +355,29 @@ async fn docs_shell(State(app): AppState, uri: axum::http::Uri) -> Response {
     shell_with(&app, StatusCode::OK, &head, SPA_CSP)
 }
 
-fn shell_with(app: &App, status: StatusCode, head: &PageHead, csp: &'static str) -> Response {
+/// With `--signup-captcha`, an account moving in solves the CAPTCHA on
+/// this page: the provider's script and frame are allowed here too.
+fn migrate_csp(app: &App) -> String {
+    let base = if app.config.dev_mode { MIGRATE_CSP_DEV } else { MIGRATE_CSP };
+    let Some(p) = app.config.signup_captcha.as_ref().map(|c| c.provider) else {
+        return base.to_string();
+    };
+    let src = p.sources();
+    let mut csp = base.replacen("script-src 'self'", &format!("script-src 'self' {src}"), 1);
+    if p == crate::captcha::Provider::Hcaptcha {
+        csp = csp.replacen("style-src 'self'", &format!("style-src 'self' {src}"), 1);
+    }
+    format!("{csp}; frame-src {src}")
+}
+
+fn shell_with(app: &App, status: StatusCode, head: &PageHead, csp: &str) -> Response {
     let (before, after) = &app.ui.shell;
     let html = format!("{before}{}{after}", head.render(app));
     let mut r =
         (status, [(header::CONTENT_TYPE, "text/html; charset=utf-8"), (header::CACHE_CONTROL, "no-cache")], html)
             .into_response();
     let h = r.headers_mut();
-    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_static(csp));
+    h.insert(header::CONTENT_SECURITY_POLICY, header::HeaderValue::from_str(csp).unwrap());
     h.insert(header::X_CONTENT_TYPE_OPTIONS, header::HeaderValue::from_static("nosniff"));
     h.insert(header::REFERRER_POLICY, header::HeaderValue::from_static("no-referrer"));
     h.insert(header::X_FRAME_OPTIONS, header::HeaderValue::from_static("DENY"));

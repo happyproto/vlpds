@@ -416,6 +416,15 @@ async fn an_account_moving_in_takes_a_captcha_in_place_of_an_invite() {
     })
     .await;
     let new_did = new.pds_did().await;
+    // the page that moves it in may load the widget; the rest of the UI may not
+    let csp = |path: &str| {
+        let (x, url) = (new.xrpc.clone(), format!("{}{path}", new.url));
+        async move { x.send(x.http.get(url)).await.header("content-security-policy").unwrap() }
+    };
+    let migrate = csp("/migrate").await;
+    assert!(migrate.contains("script-src 'self' https://challenges.cloudflare.com;"), "{migrate}");
+    assert!(migrate.ends_with("; frame-src https://challenges.cloudflare.com"), "{migrate}");
+    assert!(!csp("/").await.contains("cloudflare"));
     let mover = |a: &TestAccount, extra: J| {
         let h = format!("{}.vlpds.test", crate::common::unique_name("mv"));
         let mut body = json!({
