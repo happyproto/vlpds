@@ -207,6 +207,15 @@ impl Budget {
         })
     }
 
+    /// The count in `window_ms` as stored now (a read, nothing spent).
+    pub async fn used(&self, store: &Store, window_ms: u64, now_ms: u64) -> object_store::Result<u32> {
+        let mut io = self.io.lock().await;
+        let seen = fetch(&store.raw, &path(store, self.name)).await?;
+        let used = seen.state.used_in(window_ms, now_ms);
+        self.keep(&mut io, seen);
+        Ok(used)
+    }
+
     /// Re-reads the object unless a spend is under way (it reads or writes
     /// it anyway).
     pub async fn refresh(&self, store: &Store) -> object_store::Result<()> {

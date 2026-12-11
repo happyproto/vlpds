@@ -112,9 +112,9 @@ the start of the next. The names are what the console, the config and the metric
 | `federated-link-account` | DID | 1 day | 10 | adding or removing a third-party sign-in on `/oauth/account`, so identities linked to one account (each mails the owner) | 429 · the page shows an error |
 | `signup-pending-ip` | IP | 1 h | 5 | sign-ups waiting for their email (`--require-email-confirmation`): the OAuth sign-up page's, a provider sign-up's whose email needs the code, `vlpds.account.startSignup`. Counted once the form passes createAccount's checks. Each holds a handle, an email and a reserved key for up to a day. Raise it for a school or library behind one address | 429 · the sign-up form shows "Too many sign-ups from your network" |
 | `signup-mail-address` | DID | 1 day | 5 | sign-up code mails to one address (no DID yet: keyed `mailto:{address}`, as `mail-recipient-*` are) (the first, resends, a changed email), from any IP. Resends are also a minute apart per sign-up | the code page says so (429), and the last code keeps working |
-| `signup-cluster-hour` | cluster | 1 h | 50 | sign-ups let in by a CAPTCHA in place of an invite (`--signup-captcha`), the whole cluster, counted once the CAPTCHA passed. Invite sign-ups don't count | 429 · the sign-up form shows "Too many sign-ups right now" |
+| `signup-cluster-hour` | cluster | 1 h | 50 | accounts let in by a CAPTCHA in place of an invite (`--signup-captcha`), the whole cluster, counted as each is created: a sign-up when its email is confirmed, an account moving in at createAccount. Invite sign-ups don't count | 429 · the sign-up keeps its code and link for later; the page says to try again later today |
 | `signup-cluster-day` | cluster | 1 day | 200 | the same, per UTC day | 429 · the same |
-| `group-create-account-day` | DID | 1 day | 3 | groups one account founds (`vlpds.groups.createGroup`, the OAuth create-group page) · with `--groups`. The operator's `vlpds.admin.createGroup` is exempt | 429 · the page says to try again tomorrow |
+| `group-create-account-day` | DID | 1 day | 3 | groups one account founds (`vlpds.groups.createGroup`, the OAuth create-group page), counted once the handle checks out · with `--groups`. The operator's `vlpds.admin.createGroup` is exempt | 429 · the page says to try again tomorrow |
 | `group-invite-mail` | DID | 1 day | 20 | group invites by email (`vlpds.groups.inviteByEmail`), per inviting member, before the mail budgets (which count the address as `mailto:{address}`, never an account) · with `--groups` | 429 · the group's page shows an error |
 | `passkey-sign-in-ip` | IP | 5 min | 100 | the account page's passkey sign-in (`vlpds.server.startPasskeySignIn`, `vlpds.server.createPasskeySession`) · OAuth page passkey posts count against `oauth-sign-in-ip` instead | 429 · the account page shows an error |
 | `space-read-credential` | space credential | 5 min | 3,000 | `com.atproto.space` reads and the space host's `listWriters` made with one space credential (keyed by a hash of its issuer and `jti`, so the console doesn't show them) · with `--spaces` | 429 |
@@ -209,9 +209,13 @@ Counters are in each node's memory. Each node counts only the requests it serves
   are aligned to the epoch, so the day is the UTC day on every node. If the store can't be reached,
   mail goes out uncounted and `mail-node-hour` still bounds each node.
 - `signup-cluster-hour` and `signup-cluster-day` work the same way (`budget/signup-hour.json`,
-  `budget/signup-day.json`), so the cap on CAPTCHA sign-ups doesn't grow with the cluster. If the
-  store can't be reached, the sign-up goes through uncounted (counted in
-  `vlpds_signup_cluster_budget_errors_total`); the CAPTCHA and `signup-pending-ip` still apply.
+  `budget/signup-day.json`), so the cap on CAPTCHA sign-ups doesn't grow with the cluster. A spent
+  day refuses without spending the hour. Each refusal is counted in
+  `vlpds_rate_limit_rejections_total{limiter="signup-cluster-hour"|"signup-cluster-day"}` (route
+  `pending-signup`, or `com.atproto.server.createAccount` for an account moving in) and logged as
+  "sign-up refused: <bucket> is spent". If the store can't be reached, the account is created
+  uncounted (counted in `vlpds_signup_cluster_budget_errors_total`); the CAPTCHA and
+  `signup-pending-ip` still apply.
 
 A restart starts a node's counters over. So does an account moving to another node, for its DID
 buckets.

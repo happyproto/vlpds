@@ -59,8 +59,22 @@ fn create(collection: &str, rkey: &str, v: J) -> XResult<SpaceWrite> {
     Ok(SpaceWrite::Create { collection: collection.into(), rkey: rkey.into(), cid, bytes, blobs: Vec::new() })
 }
 
+/// createAccount's checks of a new group's handle, so a mistyped or taken
+/// one costs no `group-create-account-day` point.
+pub(crate) async fn check_handle(app: &App, handle: &str) -> XResult<()> {
+    use super::server as srv;
+    let handle = srv::normalize_handle(handle)?;
+    srv::ensure_no_slur(&handle)?;
+    srv::ensure_service_handle(app, &handle, false)?;
+    if !srv::handle_available(app, &handle).await? {
+        return Err(XrpcError::bad("HandleNotAvailable", format!("Handle already taken: {handle}")));
+    }
+    Ok(())
+}
+
 /// `group-create-account-day`: the groups one person founds, outside the
-/// operator's vlpds.admin.createGroup.
+/// operator's vlpds.admin.createGroup. Counted per node, like every DID
+/// bucket: exact on one node.
 pub(crate) fn check_founder_limit(founder: &str) -> XResult<()> {
     crate::ratelimit::check(&[&crate::ratelimit::GROUP_CREATE_ACCOUNT_DAY], founder, 1).map_err(|e| XrpcError {
         message: "You've created as many groups as you can today. Please try again tomorrow.".into(),

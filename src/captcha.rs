@@ -60,6 +60,15 @@ impl Provider {
         }
     }
 
+    /// The widget follows the page's colour scheme and fills its slot's
+    /// width (hCaptcha has neither).
+    pub fn widget_attrs(self) -> &'static str {
+        match self {
+            Provider::Turnstile => " data-theme=\"auto\" data-size=\"flexible\"",
+            Provider::Hcaptcha => "",
+        }
+    }
+
     /// The form field the widget fills with its token.
     pub fn response_field(self) -> &'static str {
         match self {
@@ -106,6 +115,7 @@ pub struct Captcha {
     /// empty: any.
     hostnames: Vec<String>,
     verify_url: reqwest::Url,
+    timeout: Duration,
     client: reqwest::Client,
 }
 
@@ -135,6 +145,7 @@ impl Captcha {
             secret: secret.to_string(),
             hostnames: Vec::new(),
             verify_url,
+            timeout: VERIFY_TIMEOUT,
             client: crate::http::dedicated("captcha", 4, None, false)?,
         })
     }
@@ -145,6 +156,12 @@ impl Captcha {
             .map(|h| h.trim().trim_end_matches('.').to_ascii_lowercase())
             .filter(|h| !h.is_empty())
             .collect();
+        self
+    }
+
+    /// Tests wait less than [`VERIFY_TIMEOUT`].
+    pub fn with_timeout(mut self, timeout: Duration) -> Captcha {
+        self.timeout = timeout;
         self
     }
 
@@ -170,7 +187,7 @@ impl Captcha {
         if self.provider == Provider::Hcaptcha {
             form.push(("sitekey", self.site_key.as_str()));
         }
-        let sent = self.client.post(self.verify_url.clone()).timeout(VERIFY_TIMEOUT).form(&form).send().await;
+        let sent = self.client.post(self.verify_url.clone()).timeout(self.timeout).form(&form).send().await;
         let r = match sent {
             Ok(r) if r.status().is_success() => r,
             Ok(r) => {
@@ -190,14 +207,16 @@ impl Captcha {
             }
         };
         if out.success {
-            let host = out.hostname.as_deref().unwrap_or_default().to_ascii_lowercase();
+            let host = out.hostname.as_deref().unwrap_or_default().trim_end_matches('.').to_ascii_lowercase();
             if self.hostnames.is_empty() || self.hostnames.contains(&host) {
                 return Verdict::Passed;
             }
             tracing::warn!(hostname = %host, "CAPTCHA solved on a page not in --captcha-hostnames");
             return Verdict::Failed;
         }
-        let ours = |c: &String| c.contains("secret") || c == "internal-error" || c == "sitekey-secret-mismatch";
+        let ours = |c: &String| {
+            c.contains("secret") || matches!(c.as_str(), "internal-error" | "bad-request" | "sitekey-secret-mismatch")
+        };
         if out.error_codes.iter().any(ours) {
             tracing::error!(codes = ?out.error_codes, "CAPTCHA siteverify refused the server's own settings");
             return Verdict::Unavailable;
@@ -246,6 +265,8 @@ mod tests {
         assert_eq!(verdict(Provider::Turnstile, 200, ours, "t").await, (Verdict::Unavailable, 1));
         let theirs = r#"{"success":false,"error-codes":["internal-error"]}"#;
         assert_eq!(verdict(Provider::Turnstile, 200, theirs, "t").await, (Verdict::Unavailable, 1));
+        let malformed = r#"{"success":false,"error-codes":["bad-request"]}"#;
+        assert_eq!(verdict(Provider::Turnstile, 200, malformed, "t").await, (Verdict::Unavailable, 1));
         assert_eq!(verdict(Provider::Turnstile, 502, "", "t").await, (Verdict::Unavailable, 1));
         assert_eq!(verdict(Provider::Turnstile, 200, "<html>", "t").await, (Verdict::Unavailable, 1));
         // no call for a token that can't be one
@@ -278,6 +299,9 @@ mod tests {
             .unwrap()
             .with_hostnames(&["pds.happyproto.at".to_string()]);
         assert_eq!(c.verify("tok").await, Verdict::Failed);
+        let (url, _) = stand_in(200, r#"{"success":true,"hostname":"pds.happyproto.at."}"#).await;
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
+        assert_eq!(c.verify("tok").await, Verdict::Passed);
         let (url, _) = stand_in(200, r#"{"success":true}"#).await;
         let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap().with_hostnames(&listed);
         assert_eq!(c.verify("tok").await, Verdict::Failed);
@@ -292,6 +316,26 @@ mod tests {
         drop(l);
         let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url).unwrap();
         assert_eq!(c.verify("tok").await, Verdict::Unavailable);
+    }
+
+    #[tokio::test]
+    async fn a_provider_that_never_answers_is_unavailable() {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/v", l.local_addr().unwrap());
+        // accepts and never answers
+        let held = tokio::spawn(async move {
+            let mut open = Vec::new();
+            while let Ok((c, _)) = l.accept().await {
+                open.push(c);
+            }
+        });
+        let c = Captcha::with_verify_url(Provider::Turnstile, "site", "secret", &url)
+            .unwrap()
+            .with_timeout(Duration::from_millis(300));
+        let t = std::time::Instant::now();
+        assert_eq!(c.verify("tok").await, Verdict::Unavailable);
+        assert!(t.elapsed() < Duration::from_secs(5));
+        held.abort();
     }
 
     #[tokio::test]

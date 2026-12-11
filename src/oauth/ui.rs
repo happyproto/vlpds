@@ -619,11 +619,12 @@ pub struct SignupForm<'a> {
 /// script fills it and adds the token field to the form.
 fn captcha_widget(c: &Captcha) -> String {
     format!(
-        "<div class=\"captcha\"><div class=\"{}\" data-sitekey=\"{}\"></div>\
+        "<div class=\"captcha\"><div class=\"{}\" data-sitekey=\"{}\"{}></div>\
 <noscript><p class=\"err\">Turn on JavaScript to finish the CAPTCHA and create your account.</p></noscript></div>\
 <script src=\"{}\" async defer></script>",
         c.provider.widget_class(),
         e(&c.site_key),
+        c.provider.widget_attrs(),
         c.provider.script_url()
     )
 }

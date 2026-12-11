@@ -955,7 +955,11 @@ impl Flow {
     }
 }
 
+/// What the pages call this server: `--brand-name`, else the public URL's host.
 fn server_name(app: &App) -> String {
+    if let Some(name) = &app.config.brand.name {
+        return name.clone();
+    }
     reqwest::Url::parse(&app.public_url)
         .ok()
         .and_then(|u| u.host_str().map(String::from))
@@ -1408,12 +1412,24 @@ async fn authorize_create_group(State(app): AppState, headers: HeaderMap, body: 
     if crate::ratelimit::check_ip(&[&crate::ratelimit::CREATE_ACCOUNT], 1).is_err() {
         return error_page(&app, StatusCode::TOO_MANY_REQUESTS, "Too many requests", "Please try again later.");
     }
-    if let Err(e) = super::groups::check_founder_limit(&creator) {
-        return error_page(&app, e.status, "Too many groups", &e.message);
-    }
     let field = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (typed, display_name) = (field("handle").trim_start_matches('@').to_ascii_lowercase(), field("display_name"));
     let handle = app.handle_domains.qualify(&typed);
+    if let Err(e) = super::groups::check_handle(&app, &handle).await {
+        return create_group_page(
+            &app,
+            &flow,
+            &creator,
+            &typed,
+            &display_name,
+            Some(&e.message),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    if let Err(e) = super::groups::check_founder_limit(&creator) {
+        return error_page(&app, e.status, "Too many groups", &e.message);
+    }
     let made = super::groups::create_group(
         &app,
         super::groups::NewGroup {
@@ -3192,6 +3208,10 @@ async fn signup_email_post(
         Ok((Confirmed::Wrong(left), held)) => {
             check_email_page(&app, &device, &held.p, bad(&ps::wrong_code(left))).await
         }
+        Ok((Confirmed::Capped, held)) => {
+            let o = EmailPage { error: Some(ps::CAPPED), status: StatusCode::TOO_MANY_REQUESTS, ..Default::default() };
+            check_email_page(&app, &device, &held.p, o).await
+        }
         Ok((Confirmed::Locked, _)) => error_page(&app, StatusCode::BAD_REQUEST, "Sign-up cancelled", ps::LOCKED),
         Ok((Confirmed::Expired | Confirmed::BadLink, _)) => {
             error_page(&app, StatusCode::BAD_REQUEST, "Sign-up expired", ps::EXPIRED)
@@ -3335,6 +3355,9 @@ async fn signup_link_post(
             error_page(&app, StatusCode::BAD_REQUEST, "This link no longer works", LINK_STALE)
         }
         Ok((Confirmed::Locked, _)) => error_page(&app, StatusCode::BAD_REQUEST, "Sign-up cancelled", ps::LOCKED),
+        Ok((Confirmed::Capped, _)) => {
+            error_page(&app, StatusCode::TOO_MANY_REQUESTS, "Too many sign-ups right now", ps::CAPPED_LINK)
+        }
         Ok((Confirmed::Expired, _)) => link_gone(&app, did).await,
         Err(e) => signup_failed(&app, &e),
     }

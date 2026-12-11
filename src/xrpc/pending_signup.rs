@@ -73,7 +73,11 @@ pub(super) const MAIL_LATER: &str =
     "We couldn't send the email right now. Please try again in a few minutes with Resend code.";
 pub(super) const EMAIL_WAITING: &str = "A sign-up with this email is already waiting for its confirmation. Open the link in that email to finish it, or try again in a day.";
 const TOO_MANY_SIGNUPS: &str = "Too many sign-ups from your network. Please try again later.";
-const TOO_MANY_SIGNUPS_NOW: &str = "Too many sign-ups right now. Please try again later.";
+pub(super) const CAPPED: &str =
+    "Too many sign-ups right now. Your sign-up is kept: try the same code again later today.";
+pub(super) const CAPPED_LINK: &str =
+    "Too many sign-ups right now. Your sign-up is kept: open the link again later today.";
+pub(super) const TOO_MANY_SIGNUPS_NOW: &str = "Too many sign-ups right now. Please try again later.";
 const CAPTCHA_MISSING: &str = "Please complete the CAPTCHA.";
 const CAPTCHA_FAILED: &str = "The CAPTCHA didn't pass. Please try it again.";
 const CAPTCHA_UNAVAILABLE: &str = "We couldn't check the CAPTCHA right now. Please try again.";
@@ -350,6 +354,18 @@ pub(super) async fn start(app: &App, s: Start) -> XResult<Started> {
 /// Where the cluster's sign-up caps record their refusals.
 const SIGNUP_ROUTE: &str = "pending-signup";
 
+/// `signup-cluster-*`, spent by an account a CAPTCHA let in as it's
+/// created: a confirmed sign-up, or an account moving in.
+pub(super) async fn spend_cluster_caps(app: &App, route: &str) -> XResult<()> {
+    app.ratelimit.consume_cluster_signup(&app.store, route).await.map_err(|_| too_many(TOO_MANY_SIGNUPS_NOW))
+}
+
+/// `signup-pending-ip`: the sign-ups (and CAPTCHA move-ins) one network
+/// starts.
+pub(super) fn check_signup_ip() -> XResult<()> {
+    rl::check_ip(&[&SIGNUP_PENDING_IP], 1).map_err(|_| too_many(TOO_MANY_SIGNUPS))
+}
+
 fn too_many(message: &str) -> XrpcError {
     XrpcError { status: StatusCode::TOO_MANY_REQUESTS, error: "RateLimitExceeded".into(), message: message.into() }
 }
@@ -431,12 +447,7 @@ async fn start_inner(app: &App, s: Start) -> XResult<Started> {
         check_captcha(verdict)?;
     }
     // counted once the form is valid: a mistyped handle costs nothing
-    if rl::check_ip(&[&SIGNUP_PENDING_IP], 1).is_err() {
-        return Err(too_many(TOO_MANY_SIGNUPS));
-    }
-    if captcha.is_some() && app.ratelimit.consume_cluster_signup(&app.store, SIGNUP_ROUTE).await.is_err() {
-        return Err(too_many(TOO_MANY_SIGNUPS_NOW));
-    }
+    check_signup_ip()?;
     let password_hash = match password {
         Some(p) => Some(state::try_hash_password(&p).await.map_err(XrpcError::from)?),
         None => None,
@@ -589,11 +600,15 @@ pub(super) enum Confirmed {
     /// Voided after too many wrong codes.
     Locked,
     Expired,
+    /// Right, but `signup-cluster-*` is spent: the sign-up and its code and
+    /// link stay, for later.
+    Capped,
 }
 
 /// The code or the link: right, the account is created; wrong codes count
 /// toward [`MAX_WRONG`] (every concurrent guess too).
 pub(super) async fn confirm(app: &App, mut held: Held, proof: Proof<'_>) -> XResult<(Confirmed, Held)> {
+    let mut charged = false;
     for _ in 0..8 {
         let did = held.p.did.clone();
         if held.p.confirmed_at.is_some() {
@@ -624,6 +639,12 @@ pub(super) async fn confirm(app: &App, mut held: Held, proof: Proof<'_>) -> XRes
             }
             held = reload(app, &did).await?;
             continue;
+        }
+        if held.p.admission == Admission::Captcha && !charged {
+            if spend_cluster_caps(app, SIGNUP_ROUTE).await.is_err() {
+                return Ok((Confirmed::Capped, held));
+            }
+            charged = true;
         }
         // single use: spent before the account is made
         held.p.code_hash.clear();
@@ -849,6 +870,7 @@ async fn confirm_signup(
         Confirmed::Created | Confirmed::Already => {}
         Confirmed::Wrong(left) => return Err(XrpcError::bad("InvalidCode", wrong_code(left))),
         Confirmed::Locked => return Err(XrpcError::bad("ExpiredSignup", LOCKED)),
+        Confirmed::Capped => return Err(too_many(TOO_MANY_SIGNUPS_NOW)),
         Confirmed::Expired | Confirmed::BadLink => return Err(XrpcError::bad("ExpiredSignup", EXPIRED)),
     }
     let did = held.p.did.clone();
