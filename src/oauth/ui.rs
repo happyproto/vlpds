@@ -1980,15 +1980,20 @@ pub(crate) mod tests {
         signin.passkey = Some(PasskeyUi { challenge: "abc", rp_id: "pds.happyproto.at", allow: "[]" });
         let scope = "atproto transition:generic transition:chat.bsky account:email repo:app.bsky.feed.post repo:app.bsky.feed.like blob:image/*";
         let rows = rollup::rows(&Request { scope, sets: &[], client_id, loopback: false, names: None });
-        let signup_form = |error| SignupForm {
-            handle: "alice",
-            domain: "hpy.camp",
-            domains: &[],
-            email: "alice@example.com",
-            invite_code: "",
-            invite_required: true,
-            error,
-        };
+        // Cloudflare's test site key: the widget shows and always passes.
+        let turnstile = Captcha::new(Provider::Turnstile, "1x00000000000000000000AA", "unused").unwrap();
+        fn signup_form<'a>(error: Option<&'a str>, captcha: Option<&'a Captcha>) -> SignupForm<'a> {
+            SignupForm {
+                handle: "alice",
+                domain: "hpy.camp",
+                domains: &[],
+                email: "alice@example.com",
+                invite_code: "",
+                invite_required: captcha.is_none(),
+                captcha,
+                error,
+            }
+        }
         let check = CheckEmail {
             action: "/oauth/authorize/confirm",
             hidden: String::new(),
@@ -2029,8 +2034,17 @@ pub(crate) mod tests {
                 csp(br, &[]),
             ),
             ("consent", consent(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None, None, &rows), csp(br, &app)),
-            ("signup", signup(br, &ctx, &signup_form(None)), csp_signup(br, &[])),
-            ("signup-error", signup(br, &ctx, &signup_form(Some("That handle is taken."))), csp_signup(br, &[])),
+            ("signup", signup(br, &ctx, &signup_form(None, None)), csp_signup(br, &[], false, None)),
+            (
+                "signup-error",
+                signup(br, &ctx, &signup_form(Some("That handle is taken."), None)),
+                csp_signup(br, &[], false, None),
+            ),
+            (
+                "signup-captcha",
+                signup(br, &ctx, &signup_form(None, Some(&turnstile))),
+                csp_signup(br, &[], false, Some(Provider::Turnstile)),
+            ),
             ("check-email", check_email(br, &check), csp(br, &[])),
             (
                 "recovery-key",
