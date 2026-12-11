@@ -29,9 +29,11 @@ import {
   type DidDoc,
   type Found,
   type Saved,
+  type Tokens,
   type StepId,
 } from './flow'
 import type { RecordCounts } from './count'
+import { afterCreate, confirmProblem, ConfirmProblem, currentStep, type Created } from './progress'
 import { copySpace, newScope, OLD_SCOPE, plan, reasonOf, servesSpaces, spaceLabel, type SpaceMove, type SpacePlan } from './spaces'
 import { beginSignIn, clientInfo, finishSignIn, forgetAll, isCallback, OAuthSession, sweepKeys } from '../../lib/oauth'
 
@@ -70,7 +72,7 @@ function storeAdvanced(on: boolean) {
 /** The simple mode's rail: fewer, bigger steps over the same state machine. */
 const SIMPLE_STEPS: { label: string; ids: StepId[] }[] = [
   { label: 'Find your account', ids: ['find', 'signin'] },
-  { label: 'Get ready', ids: ['check', 'handle', 'create'] },
+  { label: 'Get ready', ids: ['check', 'handle', 'create', 'confirm'] },
   { label: 'Copy your posts and photos', ids: ['copy'] },
   { label: 'Save a copy (optional)', ids: ['backup'] },
   { label: 'Switch over', ids: ['identity', 'finish'] },
@@ -171,6 +173,8 @@ export function Migrate() {
     body = (
       <CreateStep saved={saved} describe={describe.data} oldPds={oldPds!} newPds={newPds!} oldPassword={oldPassword} invite={invite} update={update} />
     )
+  } else if (step === 'confirm') {
+    body = <ConfirmStep saved={saved} newPds={newPds!} update={update} />
   } else if (step === 'copy') {
     body = <CopyStep saved={saved} oldPds={oldPds!} newPds={newPds!} update={update} />
   } else if (step === 'backup') {
@@ -184,7 +188,7 @@ export function Migrate() {
   }
 
   const rail = advanced
-    ? STEPS.map((s) => ({ key: s.id, label: s.label, at: s.id === railStep, idx: STEPS.findIndex((x) => x.id === s.id) }))
+    ? STEPS.filter((s) => s.id !== 'confirm' || saved?.emailPending).map((s) => ({ key: s.id, label: s.label, at: s.id === railStep, idx: STEPS.findIndex((x) => x.id === s.id) }))
     : SIMPLE_STEPS.map((g, i) => ({ key: g.label, label: g.label, at: g.ids.includes(railStep), idx: i }))
   const railAt = railStep === 'done' ? rail.length : rail.findIndex((r) => r.at)
   return (
@@ -267,19 +271,6 @@ function SimpleStanding({ saved: s }: { saved: Saved }) {
       </p>
     </div>
   )
-}
-
-function currentStep(s: Saved | null): StepId {
-  if (!s) return 'find'
-  if (s.finishedAt) return 'done'
-  if (!s.checkedAt) return 'check'
-  if (!s.newHandle) return 'handle'
-  if (!s.created) return 'create'
-  if (!(s.repoDone && s.blobsDone && s.prefsDone)) return 'copy'
-  if (!s.backup && !s.identityDone) return 'backup'
-  if (!s.identityDone) return 'identity'
-  if (!(s.activated && s.oldDeactivated)) return 'finish'
-  return 'done'
 }
 
 // ---------------------------------------------------------------- layout bits
@@ -695,7 +686,7 @@ function CheckStep({
     const profile: Promise<{ postsCount?: number; followsCount?: number } | undefined> = adv
       ? Promise.resolve(undefined)
       : Promise.race([oldPds.call('app.bsky.actor.getProfile', { params: { actor: did } }).catch(() => undefined), sleep(5000).then(() => undefined)])
-    put('server', { state: 'ok', title: `${here} is ready`, detail: describe.inviteCodeRequired ? 'New accounts here need an invite code.' : 'Open to new accounts.' })
+    put('server', { state: 'ok', title: `${here} is ready`, detail: signupCaptchaOf(describe) ? 'New accounts here need an invite code or a CAPTCHA.' : describe.inviteCodeRequired ? 'New accounts here need an invite code.' : 'Open to new accounts.' })
     put('did', adv ? { state: 'ok', title: 'Your identity can move', detail: <>A did:plc: the PLC directory records which server hosts it.</> } : { state: 'ok', title: 'Your account can move' })
     put('here', { state: 'wait', title: 'Looking for an earlier copy here' })
     call('com.atproto.sync.getRepoStatus', { params: { did } })
@@ -997,11 +988,17 @@ function CreateStep({
   const needsCaptcha = !!captcha && !invite.trim()
 
   useEffect(() => {
-    if (!captcha || !slot.current || widget.current) return
+    if (!captcha || !slot.current) return
+    let gone = false
     renderCaptcha(slot.current, captcha, () => setSolved((n) => n + 1)).then(
-      (w) => (widget.current = w),
+      (w) => (gone ? w.remove() : (widget.current = w)),
       () => setCaptchaDown(true),
     )
+    return () => {
+      gone = true
+      widget.current?.remove()
+      widget.current = null
+    }
   }, [captcha])
 
   const submit = async (e: FormEvent) => {
@@ -1014,17 +1011,19 @@ function CreateStep({
     setBusy(true)
     setError(undefined)
     const pw = same ? oldPassword : password
+    let made: Partial<Saved> = {}
     try {
       // fresh each try: service tokens live about a minute
       const { token } = await oldPds.call('com.atproto.server.getServiceAuth', {
         params: { aud: describe.did, lxm: 'com.atproto.server.createAccount' },
       })
       try {
-        const out = await call('com.atproto.server.createAccount', {
+        const out = await call<Tokens & Created>('com.atproto.server.createAccount', {
           auth: `Bearer ${token}`,
           body: { did: saved.did, handle: saved.newHandle, email: email.trim(), password: pw, ...admission(invite, token) },
         })
         newPds.adopt(out)
+        made = afterCreate(out)
       } catch (err) {
         // made by an earlier try whose answer never arrived: sign in to it
         if (!(err instanceof XrpcError && /already exists/i.test(err.message))) throw err
@@ -1040,7 +1039,7 @@ function CreateStep({
           throw e2
         }
       }
-      update({ created: true, email: email.trim(), invite: undefined })
+      update({ created: true, email: email.trim(), invite: undefined, ...made })
     } catch (err) {
       if (token) widget.current?.reset()
       setError(err)
@@ -1171,6 +1170,110 @@ function SignInInline({ pds, onDone }: { pds: Pds; onDone: (handle: string) => v
         </button>
       </div>
     </form>
+  )
+}
+
+// ---------------------------------------------------------------- 5b. confirm
+
+function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; update: (p: Partial<Saved>) => void }) {
+  const [token, setToken] = useState('')
+  const [busy, setBusy] = useState<'confirm' | 'resend' | 'email'>()
+  const [error, setError] = useState<unknown>()
+  const [sent, setSent] = useState(false)
+  const [taken, setTaken] = useState(false)
+  const [email, setEmail] = useState('')
+  const problem = error instanceof XrpcError ? confirmProblem(error) : null
+
+  const attempt = async (what: 'confirm' | 'resend' | 'email', work: () => Promise<void>) => {
+    setBusy(what)
+    setError(undefined)
+    try {
+      await work()
+    } catch (e) {
+      if (e instanceof XrpcError && confirmProblem(e) === ConfirmProblem.EmailTaken) setTaken(true)
+      setError(e)
+    } finally {
+      setBusy(undefined)
+    }
+  }
+  const send = async () => {
+    await newPds.call('com.atproto.server.requestEmailConfirmation', { method: 'POST' })
+    setSent(true)
+    update({ emailUnsent: undefined })
+  }
+  const confirm = (e: FormEvent) => {
+    e.preventDefault()
+    void attempt('confirm', async () => {
+      await newPds.call('com.atproto.server.confirmEmail', { body: { email: saved.email, token: token.trim() } })
+      // confirming finishes an activation that was already asked for
+      const st = await newPds.call<AccountStatus>('com.atproto.server.checkAccountStatus').catch(() => null)
+      update({ emailConfirmed: true, emailUnsent: undefined, ...(st?.activated ? { activated: true } : {}) })
+    })
+  }
+  const change = (e: FormEvent) => {
+    e.preventDefault()
+    void attempt('email', async () => {
+      await newPds.call('com.atproto.server.updateEmail', { body: { email: email.trim() } })
+      update({ email: email.trim() })
+      setTaken(false)
+      setToken('')
+      await send()
+    })
+  }
+
+  if (taken) {
+    return (
+      <Card title="Use a different email" sub={<>Another account here took {saved.email} while you were moving.</>}>
+        <form onSubmit={change}>
+          {problem !== ConfirmProblem.EmailTaken && <Problem error={error} />}
+          <Field label="Email">
+            <input type="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+          </Field>
+          <div className="row end">
+            <button type="submit" className="btn primary" disabled={!!busy}>
+              {busy === 'email' && <Spinner />}
+              Send a code to this address
+            </button>
+          </div>
+        </form>
+      </Card>
+    )
+  }
+
+  return (
+    <Card
+      title="Confirm your email"
+      sub={
+        <>
+          Enter the code we sent to {saved.email}. Until you do, your account on {hostOf(saved.oldPds)} stays the one that works.
+        </>
+      }
+    >
+      <form onSubmit={confirm}>
+        {saved.emailUnsent && !sent && <Notice kind="warn">The email couldn't be sent yet. Send it again in a few minutes.</Notice>}
+        {sent && !error && <Notice kind="ok">Code sent.</Notice>}
+        {problem === ConfirmProblem.WrongCode ? (
+          <Notice kind="err">That code isn't right.</Notice>
+        ) : problem === ConfirmProblem.Expired ? (
+          <Notice kind="err">That code has expired. Send a new one.</Notice>
+        ) : (
+          <Problem error={error} />
+        )}
+        <Field label="Confirmation code" hint="It looks like ABCDE-12345.">
+          <input type="text" name="email-token" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="one-time-code" spellCheck={false} required />
+        </Field>
+        <div className="row between">
+          <button type="button" className="btn quiet" disabled={!!busy} onClick={() => void attempt('resend', send)}>
+            {busy === 'resend' && <Spinner />}
+            Send a new code
+          </button>
+          <button type="submit" className="btn primary" disabled={!!busy}>
+            {busy === 'confirm' && <Spinner />}
+            Confirm
+          </button>
+        </div>
+      </form>
+    </Card>
   )
 }
 
@@ -1762,7 +1865,15 @@ function FinishStep({
         setError(undefined)
         try {
           if (!savedRef.current.activated) {
-            await newPds.call('com.atproto.server.activateAccount', { method: 'POST' })
+            try {
+              await newPds.call('com.atproto.server.activateAccount', { method: 'POST' })
+            } catch (e) {
+              if (e instanceof XrpcError && e.error === 'EmailConfirmationRequired') {
+                update({ emailPending: true, emailConfirmed: false })
+                return
+              }
+              throw e
+            }
             update({ activated: true })
           }
           // space repos import only once the account is live here, and are

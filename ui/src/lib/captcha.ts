@@ -10,6 +10,7 @@ type Api = {
   render(el: HTMLElement, opts: Record<string, unknown>): string
   getResponse(id: string): string | undefined
   reset(id: string): void
+  remove(id: string): void
 }
 
 const SCRIPTS: Record<Provider, { src: string; global: 'turnstile' | 'hcaptcha'; widget: string }> = {
@@ -57,7 +58,7 @@ function api(provider: Provider): Promise<Api> {
   return p
 }
 
-export type Widget = { token(): string; reset(): void }
+export type Widget = { token(): string; reset(): void; remove(): void }
 
 export async function renderCaptcha(el: HTMLElement, c: SignupCaptcha, onChange: () => void): Promise<Widget> {
   const a = await api(c.provider)
@@ -76,6 +77,7 @@ export async function renderCaptcha(el: HTMLElement, c: SignupCaptcha, onChange:
       a.reset(id)
       onChange()
     },
+    remove: () => a.remove(id),
   }
 }
 
