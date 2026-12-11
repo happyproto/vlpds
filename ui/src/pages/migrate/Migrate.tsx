@@ -1230,8 +1230,8 @@ function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; upd
       title="Check your email"
       sub={
         <>
-          We sent a code to {saved.email}. Enter it {by ? <>by {by}</> : 'within 7 days'} to finish moving your account here; until then your account
-          stays on your current server. If you don't confirm in time, the move is cancelled.
+          We sent a code to {saved.email}. Enter it {by ? <>by {by}</> : 'within 7 days'} to finish moving your account here. If you don't confirm in time,
+          the move is cancelled and the copy here is deleted.
         </>
       }
     >
