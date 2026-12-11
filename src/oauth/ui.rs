@@ -1988,6 +1988,7 @@ pub(crate) mod tests {
             invite_code: "",
             invite_required: true,
             error,
+            captcha: None,
         };
         let check = CheckEmail {
             action: "/oauth/authorize/confirm",
@@ -2029,8 +2030,12 @@ pub(crate) mod tests {
                 csp(br, &[]),
             ),
             ("consent", consent(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None, None, &rows), csp(br, &app)),
-            ("signup", signup(br, &ctx, &signup_form(None)), csp_signup(br, &[])),
-            ("signup-error", signup(br, &ctx, &signup_form(Some("That handle is taken."))), csp_signup(br, &[])),
+            ("signup", signup(br, &ctx, &signup_form(None)), csp_signup(br, &[], false, None)),
+            (
+                "signup-error",
+                signup(br, &ctx, &signup_form(Some("That handle is taken."))),
+                csp_signup(br, &[], false, None),
+            ),
             ("check-email", check_email(br, &check), csp(br, &[])),
             (
                 "recovery-key",
