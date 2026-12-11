@@ -11,6 +11,7 @@ use base64::Engine;
 use std::path::PathBuf;
 
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024;
+pub const MAX_CSS_BYTES: usize = 64 * 1024;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_URL: usize = 512;
 pub const LOGO_PATH: &str = "/brand/logo";
@@ -36,6 +37,7 @@ pub struct Settings {
     pub support_url: Option<String>,
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
+    pub css_file: Option<PathBuf>,
 }
 
 /// Each setting's fallback variables, in order, after its own flag and
@@ -77,35 +79,32 @@ impl Settings {
             support_url: fallback("support_url", self.support_url, &env),
             terms_of_service_url: fallback("terms_of_service_url", self.terms_of_service_url, &env),
             privacy_policy_url: fallback("privacy_policy_url", self.privacy_policy_url, &env),
+            css_file: path(self.css_file),
         }
     }
 
     /// Reads the images and checks everything; the error names the flag.
     pub fn load(self, public_url: &str) -> anyhow::Result<Brand> {
-        let read = |flag: &str, p: &Option<PathBuf>| -> anyhow::Result<Option<Vec<u8>>> {
+        let read = |flag: &str, p: &Option<PathBuf>, max: usize| -> anyhow::Result<Option<Vec<u8>>> {
             let Some(p) = p else { return Ok(None) };
             let meta = std::fs::metadata(p).map_err(|e| anyhow::anyhow!("{flag} {}: {e}", p.display()))?;
             // checked before reading so a wrong path to something huge fails fast
-            if meta.len() > MAX_IMAGE_BYTES as u64 {
-                anyhow::bail!(
-                    "{flag} {}: {} bytes, larger than {} KiB",
-                    p.display(),
-                    meta.len(),
-                    MAX_IMAGE_BYTES / 1024
-                );
+            if meta.len() > max as u64 {
+                anyhow::bail!("{flag} {}: {} bytes, larger than {} KiB", p.display(), meta.len(), max / 1024);
             }
             std::fs::read(p).map(Some).map_err(|e| anyhow::anyhow!("{flag} {}: {e}", p.display()))
         };
         let parts = Parts {
             name: self.name,
-            logo: read("--logo-file", &self.logo_file)?,
-            favicon: read("--favicon-file", &self.favicon_file)?,
+            logo: read("--logo-file", &self.logo_file, MAX_IMAGE_BYTES)?,
+            favicon: read("--favicon-file", &self.favicon_file, MAX_IMAGE_BYTES)?,
             primary_color: self.primary_color,
             primary_color_dark: self.primary_color_dark,
             home_url: self.home_url,
             support_url: self.support_url,
             terms_of_service_url: self.terms_of_service_url,
             privacy_policy_url: self.privacy_policy_url,
+            css: read("--brand-css-file", &self.css_file, MAX_CSS_BYTES)?,
         };
         let b = Brand::new(parts, public_url).map_err(|e| anyhow::anyhow!(e))?;
         for w in b.contrast_warnings() {
@@ -127,6 +126,7 @@ pub struct Parts {
     pub support_url: Option<String>,
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
+    pub css: Option<Vec<u8>>,
 }
 
 #[derive(Clone, Debug)]
@@ -161,6 +161,8 @@ pub struct Brand {
     pub support_url: Option<String>,
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
+    /// `--brand-css-file`, after the generated rules on every branded page.
+    pub css: Option<Stylesheet>,
     /// The OAuth pages' extra stylesheet and its CSP hash.
     oauth_style: Option<(String, String)>,
     spa_css: Option<Bytes>,
@@ -205,6 +207,30 @@ pub fn image(flag: &str, bytes: Vec<u8>) -> Result<Image, String> {
     };
     let tag = hex::encode(&crate::oauth::util::sha256(&bytes)[..8]);
     Ok(Image { bytes: bytes.into(), mime, tag })
+}
+
+/// An operator stylesheet that can go inside a `<style>` element.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Stylesheet(String);
+
+impl Stylesheet {
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+pub fn stylesheet(flag: &str, bytes: Vec<u8>) -> Result<Stylesheet, String> {
+    if bytes.len() > MAX_CSS_BYTES {
+        return Err(format!("{flag}: {} bytes, larger than {} KiB", bytes.len(), MAX_CSS_BYTES / 1024));
+    }
+    let css = String::from_utf8(bytes).map_err(|_| format!("{flag}: not UTF-8 text"))?;
+    if css.trim().is_empty() {
+        return Err(format!("{flag}: the file is empty"));
+    }
+    if css.to_ascii_lowercase().contains("</style") {
+        return Err(format!("{flag}: \"</style\" would end the OAuth pages' <style> element"));
+    }
+    Ok(Stylesheet(css))
 }
 
 /// Exactly `#rrggbb`, any case, as lowercase.
@@ -338,6 +364,7 @@ impl Brand {
             support_url: url("--support-url", &p.support_url, true)?,
             terms_of_service_url: url("--terms-of-service-url", &p.terms_of_service_url, false)?,
             privacy_policy_url: url("--privacy-policy-url", &p.privacy_policy_url, false)?,
+            css: p.css.map(|c| stylesheet("--brand-css-file", c)).transpose()?,
             ..Default::default()
         };
         b.oauth_style = b.build_oauth_style().map(|css| {
@@ -357,6 +384,7 @@ impl Brand {
             && self.logo.is_none()
             && self.favicon.is_none()
             && self.accent.is_none()
+            && self.css.is_none()
             && self.links().is_empty()
     }
 
@@ -420,20 +448,30 @@ nav.bl a{color:var(--ink2)}",
                 l.color, l.ink, d.color, d.ink
             ));
         }
+        if let Some(css) = &self.css {
+            s.push('\n');
+            s.push_str(css.as_str());
+        }
         Some(s)
     }
 
     /// The SPA's accent tokens for each of its theme selectors, one step
-    /// more specific than styles.css's so load order doesn't matter.
+    /// more specific than styles.css's so load order doesn't matter, then
+    /// `--brand-css-file`.
     fn build_spa_css(&self) -> Option<String> {
-        let (l, d) = (self.accent.as_ref()?, self.accent_dark.as_ref()?);
-        let vars = |a: &Accent, sheet: &str, t: f64| {
-            format!("--accent:{};--accent-ink:{};--accent-wash:{}", a.color, a.ink, mix(&a.color, sheet, t))
-        };
-        let (lv, dv) = (vars(l, LIGHT_SHEET, 0.15), vars(d, DARK_SHEET, 0.2));
-        Some(format!(
-            ":root:root{{{lv}}}\n@media (prefers-color-scheme: dark){{:root:root:not([data-theme='light']){{{dv}}}}}\n:root:root[data-theme='dark']{{{dv}}}\n"
-        ))
+        let accent = self.accent.as_ref().zip(self.accent_dark.as_ref()).map(|(l, d)| {
+            let vars = |a: &Accent, sheet: &str, t: f64| {
+                format!("--accent:{};--accent-ink:{};--accent-wash:{}", a.color, a.ink, mix(&a.color, sheet, t))
+            };
+            let (lv, dv) = (vars(l, LIGHT_SHEET, 0.15), vars(d, DARK_SHEET, 0.2));
+            format!(
+                ":root:root{{{lv}}}\n@media (prefers-color-scheme: dark){{:root:root:not([data-theme='light']){{{dv}}}}}\n:root:root[data-theme='dark']{{{dv}}}\n"
+            )
+        });
+        match (accent, &self.css) {
+            (None, None) => None,
+            (a, css) => Some(a.unwrap_or_default() + css.as_ref().map_or("", Stylesheet::as_str)),
+        }
     }
 
     /// The `<style>` the OAuth pages add, and its CSP source.
@@ -668,10 +706,41 @@ pub(crate) mod tests {
         assert!(format!("{:#}", load(&svg).unwrap_err()).contains("SVG"));
         let e = format!("{:#}", load(&dir.join("missing.png")).unwrap_err());
         assert!(e.starts_with("--logo-file ") && e.contains("missing.png"), "{e}");
-        for f in [&ok, &big, &svg] {
+        let (css, big_css) = (dir.join("brand.css"), dir.join("big.css"));
+        std::fs::write(&css, "main{margin:0 auto}").unwrap();
+        std::fs::write(&big_css, vec![b' '; MAX_CSS_BYTES + 1]).unwrap();
+        let load_css = |p: &std::path::Path| Settings { css_file: Some(p.into()), ..Default::default() }.load(URL);
+        assert_eq!(load_css(&css).unwrap().css.unwrap().as_str(), "main{margin:0 auto}");
+        let e = format!("{:#}", load_css(&big_css).unwrap_err());
+        assert!(e.starts_with("--brand-css-file ") && e.contains("larger than 64 KiB"), "{e}");
+        for f in [&ok, &big, &svg, &css, &big_css] {
             std::fs::remove_file(f).unwrap();
         }
         std::fs::remove_dir(&dir).unwrap();
+    }
+
+    #[test]
+    fn stylesheets_are_capped_and_kept_inside_their_style_element() {
+        let bad = |c: &[u8]| Brand::new(Parts { css: Some(c.to_vec()), ..Default::default() }, URL).unwrap_err();
+        assert!(bad(b" \n").contains("empty"));
+        assert!(bad(b"a{}\xff").contains("not UTF-8"));
+        assert!(bad(&vec![b' '; MAX_CSS_BYTES + 1]).contains("larger than 64 KiB"));
+        for c in ["a{}</style><script>x</script>", "a{}</STYLE >", "/* </Style */"] {
+            assert!(bad(c.as_bytes()).starts_with("--brand-css-file: \"</style\""), "{c}");
+        }
+        let css = "body{font-family:\"Space Grotesk\"}";
+        let b = Brand::new(Parts { css: Some(css.into()), ..Default::default() }, URL).unwrap();
+        assert!(!b.is_default());
+        assert!(b.oauth_style().unwrap().0.ends_with(&format!("\n{css}")));
+        assert_eq!(b.spa_css().unwrap().as_ref(), css.as_bytes(), "no accent rules without a color");
+        assert_eq!(b.css_tag().len(), 16);
+        let b = Brand::new(
+            Parts { css: Some(css.into()), primary_color: Some("#d9480f".into()), ..Default::default() },
+            URL,
+        )
+        .unwrap();
+        let spa = String::from_utf8(b.spa_css().unwrap().to_vec()).unwrap();
+        assert!(spa.starts_with(":root:root{--accent:#d9480f") && spa.ends_with(css), "{spa}");
     }
 
     #[test]
@@ -788,6 +857,7 @@ pub(crate) mod tests {
             support_url: Some("mailto:help@tidepool.example".into()),
             terms_of_service_url: Some("https://tidepool.example/terms".into()),
             privacy_policy_url: Some("https://tidepool.example/privacy".into()),
+            css: None,
         }
     }
 }

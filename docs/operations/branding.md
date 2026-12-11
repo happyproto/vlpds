@@ -46,6 +46,7 @@ of them, every page looks the way it always has.
 | `--support-url` | `PDS_SUPPORT_URL` | a "Support" link, https or `mailto:` |
 | `--terms-of-service-url` | `PDS_TERMS_OF_SERVICE_URL` | describeServer's `links.termsOfService` and a link under the pages |
 | `--privacy-policy-url` | `PDS_PRIVACY_POLICY_URL` | describeServer's `links.privacyPolicy` and a link under the pages |
+| `--brand-css-file` | | a UTF-8 stylesheet of at most 64 KiB, added after the rules the other flags make. See [Your own stylesheet](#your-own-stylesheet) |
 | `--email-logo-url` | `PDS_LOGO_URL` | email's logo, when it should come from somewhere other than `/brand/logo` |
 
 Each flag also has a `VLPDS_` variable (`VLPDS_BRAND_NAME`, `VLPDS_LOGO_FILE` and so on). A flag
@@ -62,6 +63,8 @@ aliases of the server-wide flags.
   body: "`#c2410c` is fine. `red`, `#fff` and `rgb(…)` stop the node with an error naming the flag."
 - title: A link that isn't https
   body: "Every link must be `https://` with a host and no credentials. The support link may also be `mailto:`."
+- title: A stylesheet that could break out of its element
+  body: "A `--brand-css-file` that isn't UTF-8, is empty, is over 64 KiB, or contains `</style` anywhere, even in a comment."
 - title: An image vlpds won't serve
   body: "A file that can't be read, is empty, is over 256 KiB, or isn't a PNG, JPEG or WebP by its first bytes. SVG is refused even when it's named `.png`, since an SVG opened from your domain can run script."
 ```
@@ -94,6 +97,18 @@ so they're only ever images.
 Email uses `--email-logo-url` when it's set, then the served logo's full URL, then the Bluesky logo
 the reference PDS uses. Plenty of mail clients don't show WebP, so use a PNG or JPEG logo if your
 users read mail in Outlook.
+
+## Your own stylesheet
+
+`--brand-css-file` goes further than a color: fonts, spacing, layout. The OAuth pages put it at
+the end of their branding `<style>`, so the CSP hash covers it and no new source is allowed. The
+landing, account and /migrate pages get it at the end of `/brand/brand.css`.
+
+Both kinds of page get the same file. The OAuth pages are a `<main>` holding `.brand`, `.card`
+and `nav.bl`; the others are a React app in `#root`. Scope your rules to one or the other when
+they differ. Fonts must come from your server's own `/fonts/`, since `font-src` is `'self'`, and
+an `@import` from another origin is blocked. Keep the red and amber risk colors on the consent
+page distinct from your accent.
 
 ## Changing it
 

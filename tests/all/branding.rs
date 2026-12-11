@@ -20,6 +20,7 @@ fn sample(public_url: &str) -> vlpds::brand::Brand {
         support_url: Some("mailto:help@tidepool.example".into()),
         terms_of_service_url: Some("https://tidepool.example/terms".into()),
         privacy_policy_url: Some("https://tidepool.example/privacy".into()),
+        css: None,
     };
     vlpds::brand::Brand::new(parts, public_url).unwrap()
 }
@@ -129,6 +130,15 @@ async fn brand_files_are_served_with_safe_headers() {
     assert_eq!(r.headers()["content-type"], "text/css; charset=utf-8");
     assert_eq!(r.headers()["x-content-type-options"], "nosniff");
     assert!(r.text().await.unwrap().contains(":root:root{--accent:#c2410c"));
+
+    let themed = spawn_with(|c| {
+        let parts = vlpds::brand::Parts { css: Some(b".hv{color:red}".to_vec()), ..Default::default() };
+        c.brand = vlpds::brand::Brand::new(parts, &c.public_url).unwrap();
+    })
+    .await;
+    let r = themed.http.get(format!("{}/brand/brand.css", themed.base)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    assert_eq!(r.text().await.unwrap(), ".hv{color:red}");
 
     let plain = spawn_with(|_| {}).await;
     for p in ["/brand/logo", "/brand/favicon", "/brand/brand.css"] {

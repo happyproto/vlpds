@@ -537,7 +537,8 @@ This browser hasn't signed in here yet, or it was more than 10 minutes ago.</p>"
             "<label for=\"identifier\">Handle or DID</label>\
 <input type=\"text\" id=\"identifier\" name=\"identifier\" value=\"{}\" autocomplete=\"username{}\" autocapitalize=\"none\" spellcheck=\"false\" required{}>\
 <label for=\"password\">Password</label>\
-<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>",
+<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>\
+<p class=\"hint\"><a href=\"/account/reset\">Forgot your password?</a></p>",
             e(f.identifier),
             if f.passkey.is_some() { " webauthn" } else { "" },
             if f.identifier.is_empty() { " autofocus" } else { "" },
@@ -1794,6 +1795,23 @@ pub(crate) mod tests {
         assert_eq!(style_src, format!("style-src 'sha256-{}' 'sha256-{}'", sha(st[0]), sha(st[1])));
         assert!(!policy.contains("unsafe"), "{policy}");
         assert!(st[1].contains("--accent:#c2410c;--accent-ink:#ffffff") && !st[1].contains("--danger"), "{}", st[1]);
+    }
+
+    #[test]
+    fn an_operator_stylesheet_follows_the_branding_rules_under_the_same_hash() {
+        let css = "main{margin:0 auto}\n.brand>span,.brand>.gh{display:none}";
+        let br = Brand::new(
+            crate::brand::Parts { css: Some(css.as_bytes().to_vec()), ..Default::default() },
+            "https://x.example",
+        )
+        .unwrap();
+        let html = error(&br, "Oops", "x");
+        let st = styles(&html);
+        assert_eq!(st.len(), 2);
+        assert!(st[1].ends_with(&format!("\n{css}")), "{}", st[1]);
+        let policy = csp(&br, &[]);
+        assert!(policy.contains(&format!("style-src 'sha256-{}' 'sha256-{}';", sha(st[0]), sha(st[1]))), "{policy}");
+        assert!(html.contains(&format!("<div class=\"brand\">{MARK}vlpds")), "{html}");
     }
 
     #[test]
