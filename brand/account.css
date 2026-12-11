@@ -738,8 +738,6 @@ html [id="root"] .app {
   max-width: none;
   margin: 0;
   grid-template-columns: 200px minmax(0, 1fr);
-}
-html [id="root"] .app {
   background: linear-gradient(to right, var(--hv-chrome) 200px, var(--hv-divider) 200px 201px, transparent 201px);
 }
 html [id="root"] .sidenav {
