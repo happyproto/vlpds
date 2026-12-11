@@ -8,6 +8,7 @@ import { fmtBytes, fmtNum } from '../../lib/format'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
 import { call, errText, setSession, XrpcError } from '../../lib/xrpc'
+import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, renderCaptcha, signupCaptchaOf, widgetClass, type Widget } from '../../lib/captcha'
 import {
   clearSecrets,
   copyBlobs,
@@ -34,7 +35,12 @@ import type { RecordCounts } from './count'
 import { copySpace, newScope, OLD_SCOPE, plan, reasonOf, servesSpaces, spaceLabel, type SpaceMove, type SpacePlan } from './spaces'
 import { beginSignIn, clientInfo, finishSignIn, forgetAll, isCallback, OAuthSession, sweepKeys } from '../../lib/oauth'
 
-type Describe = { did: string; availableUserDomains: string[]; inviteCodeRequired?: boolean }
+type Describe = {
+  did: string
+  availableUserDomains: string[]
+  inviteCodeRequired?: boolean
+  vlpds?: { signupCaptcha?: { provider?: string; siteKey?: string } }
+}
 
 const here = location.host
 
@@ -983,9 +989,28 @@ function CreateStep({
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<unknown>()
   const [existsAsk, setExistsAsk] = useState(false)
+  const captcha = useMemo(() => signupCaptchaOf(describe), [describe])
+  const slot = useRef<HTMLDivElement>(null)
+  const widget = useRef<Widget | null>(null)
+  const [, setSolved] = useState(0)
+  const [captchaDown, setCaptchaDown] = useState(false)
+  const needsCaptcha = !!captcha && !invite.trim()
+
+  useEffect(() => {
+    if (!captcha || !slot.current || widget.current) return
+    renderCaptcha(slot.current, captcha, () => setSolved((n) => n + 1)).then(
+      (w) => (widget.current = w),
+      () => setCaptchaDown(true),
+    )
+  }, [captcha])
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
+    const token = needsCaptcha ? (widget.current?.token() ?? '') : ''
+    if (needsCaptcha && !token) {
+      setError(new XrpcError(400, CaptchaProblem.Required, CAPTCHA_COPY[CaptchaProblem.Required]))
+      return
+    }
     setBusy(true)
     setError(undefined)
     const pw = same ? oldPassword : password
@@ -997,7 +1022,7 @@ function CreateStep({
       try {
         const out = await call('com.atproto.server.createAccount', {
           auth: `Bearer ${token}`,
-          body: { did: saved.did, handle: saved.newHandle, email: email.trim(), password: pw, inviteCode: invite.trim() || undefined },
+          body: { did: saved.did, handle: saved.newHandle, email: email.trim(), password: pw, ...admission(invite, token) },
         })
         newPds.adopt(out)
       } catch (err) {
@@ -1017,6 +1042,7 @@ function CreateStep({
       }
       update({ created: true, email: email.trim(), invite: undefined })
     } catch (err) {
+      if (token) widget.current?.reset()
       setError(err)
     } finally {
       setBusy(false)
@@ -1069,7 +1095,10 @@ function CreateStep({
           </Field>
         )}
         {(describe.inviteCodeRequired || invite) && (
-          <Field label="Invite code" hint={describe.inviteCodeRequired ? 'This server only takes new accounts with an invite.' : undefined}>
+          <Field
+            label="Invite code"
+            hint={captcha ? 'With an invite, you can skip the CAPTCHA.' : describe.inviteCodeRequired ? 'This server only takes new accounts with an invite.' : undefined}
+          >
             <input
               type="text"
               name="invite"
@@ -1077,9 +1106,14 @@ function CreateStep({
               onChange={(e) => setInvite(e.target.value)}
               autoCapitalize="none"
               spellCheck={false}
-              required={describe.inviteCodeRequired}
+              required={describe.inviteCodeRequired && !captcha}
             />
           </Field>
+        )}
+        {captcha && (
+          <div className="captcha" hidden={!needsCaptcha}>
+            {captchaDown ? <Notice kind="err">{CAPTCHA_COPY[CaptchaProblem.Unavailable]}</Notice> : <div className={widgetClass(captcha)} ref={slot} />}
+          </div>
         )}
         <div className="row end">
           <button type="submit" className="btn primary" disabled={busy}>
@@ -1094,11 +1128,15 @@ function CreateStep({
 
 function createError(e: unknown): ReactNode {
   if (!(e instanceof XrpcError)) return null
+  const problem = captchaProblem(e.error)
+  if (problem) return CAPTCHA_COPY[problem]
+  if (e.status === 429) return e.message
   if (e.error === 'InvalidInviteCode') return 'That invite code is not valid or has been used up. Ask the operator of this server for another.'
   if (e.error === 'HandleNotAvailable') return 'That handle was just taken. Go back and pick another (reload the page, then change it).'
   if (/^Email already taken/.test(e.message)) return 'Another account here uses that email. Use a different address.'
   if (e.error === 'BadJwtSignature' || e.error === 'BadJwtAudience' || e.error === 'BadJwtLexiconMethod' || e.error === 'JwtExpired')
     return `Your current server's approval didn't check out (${e.error}). Try again.`
+  if (e.status === 401) return "Your current server's approval didn't check out. Try again."
   return null
 }
 

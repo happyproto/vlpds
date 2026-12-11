@@ -372,3 +372,18 @@ async fn a_passkey_sign_up_checks_its_captcha_once_at_the_first_step() {
     assert_eq!(location_params(&h).0, "/oauth/sign-up/email");
     assert_eq!(calls.lock().len(), 1);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_migrate_page_may_load_the_widget() {
+    let (url, _) = siteverify().await;
+    let s = srv(&url, |_| {}).await;
+    let r = s.http.get(format!("{}/migrate", s.base)).send().await.unwrap();
+    assert_eq!(r.status(), 200);
+    let csp = r.headers()["content-security-policy"].to_str().unwrap().to_owned();
+    assert!(csp.contains("script-src 'self' https://challenges.cloudflare.com;"), "{csp}");
+    assert!(csp.contains("frame-src https://challenges.cloudflare.com;"), "{csp}");
+    let plain = spawn().await;
+    let r = plain.http.get(format!("{}/migrate", plain.base)).send().await.unwrap();
+    let csp = r.headers()["content-security-policy"].to_str().unwrap().to_owned();
+    assert!(!csp.contains("challenges.cloudflare.com"), "{csp}");
+}
