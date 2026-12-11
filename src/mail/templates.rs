@@ -73,6 +73,9 @@ pub enum Email<'a> {
     },
     ConfirmEmail {
         token: &'a str,
+        /// An account moving in: the days it has to confirm before the move
+        /// is cancelled.
+        move_in_days: Option<u64>,
     },
     /// Also sent to turn email 2FA off.
     UpdateEmail {
@@ -180,7 +183,7 @@ impl Email<'_> {
         match *self {
             Email::ResetPassword { token, .. }
             | Email::DeleteAccount { token }
-            | Email::ConfirmEmail { token }
+            | Email::ConfirmEmail { token, .. }
             | Email::UpdateEmail { token }
             | Email::PlcOperation { token }
             | Email::SignInAuthFactor { token, .. }
@@ -244,7 +247,7 @@ impl Email<'_> {
                 intro_txt: "To permanently delete your account, please enter the code below in the app along with your password.".into(),
                 outro_txt: "👉 If you didn't request an account deletion, you should update your password immediately.".into(),
             },
-            Email::ConfirmEmail { .. } => {
+            Email::ConfirmEmail { move_in_days, .. } => {
                 let (link, link_txt) = if b.disable_confirmation_link {
                     (String::new(), String::new())
                 } else {
@@ -256,14 +259,17 @@ impl Email<'_> {
                         format!(" or open {verify_link}"),
                     )
                 };
+                let move_in = move_in_days.map(|d| {
+                    format!("Confirm within {d} days to finish moving your account here. If you don't, the move is cancelled and the copy on this server is deleted. Your account on your current server isn't affected.")
+                });
                 Slots {
                     title: "Confirm your email",
                     preheader: format!("{token} is your verification code."),
-                    intro: format!("To confirm this email for your account, please enter the\n                      code below in the app{link}."),
+                    intro: format!("To confirm this email for your account, please enter the\n                      code below in the app{link}.{}", move_in.as_deref().map(esc).map(|m| format!(" {m}")).unwrap_or_default()),
                     intro_style: PAD_RIGHT,
                     outro: "If you didn&#x27;t request an email confirmation, you can\n                      safely ignore this email.".into(),
                     outro_style: "",
-                    intro_txt: format!("To confirm this email for your account, please enter the code below in the app{link_txt}."),
+                    intro_txt: format!("To confirm this email for your account, please enter the code below in the app{link_txt}.{}", move_in.as_deref().map(|m| format!(" {m}")).unwrap_or_default()),
                     outro_txt: "If you didn't request an email confirmation, you can safely ignore this email.".into(),
                 }
             }
@@ -620,7 +626,7 @@ mod tests {
         vec![
             Email::ResetPassword { handle, token: TOKEN },
             Email::DeleteAccount { token: TOKEN },
-            Email::ConfirmEmail { token: TOKEN },
+            Email::ConfirmEmail { token: TOKEN, move_in_days: None },
             Email::UpdateEmail { token: TOKEN },
             Email::PlcOperation { token: TOKEN },
             Email::SignInAuthFactor { handle: Some(handle), token: TOKEN },
@@ -673,10 +679,10 @@ mod tests {
         assert!(r.text.contains("We received a request to reset the password for the account @alice.test."));
         assert!(r.html.contains(">@<!-- -->alice.test<!-- -->.</span>"));
         assert!(r.html.contains("style='color:#067df7'"));
-        let r = Email::ConfirmEmail { token: TOKEN }.render(&b, URL);
+        let r = Email::ConfirmEmail { token: TOKEN, move_in_days: None }.render(&b, URL);
         assert!(r.html.contains("href='https://bsky.app/intent/verify-email?code=ABCDE-12345'"));
         assert!(r.html.contains("content='ABCDE-12345 is your verification code.'"));
-        let r = Email::ConfirmEmail { token: TOKEN }
+        let r = Email::ConfirmEmail { token: TOKEN, move_in_days: None }
             .render(&Branding { disable_confirmation_link: true, ..Default::default() }, URL);
         assert!(!r.html.contains("verify-email"));
         assert!(r.text.contains("please enter the code below in the app."), "{}", r.text);

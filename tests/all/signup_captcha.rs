@@ -571,6 +571,8 @@ impl Moving {
             c.invite_required = true;
             c.rate_limits_enabled = true;
             c.signup_captcha = Some(Arc::new(captcha));
+            // the cancelled moves are swept without --delete-after
+            c.delete_after_min_hold = None;
         })
         .await;
         let new_did = new.pds_did().await;
@@ -734,4 +736,54 @@ async fn captcha_move_ins_share_the_networks_sign_up_limit_and_invites_are_uncha
     assert_eq!(m.activated(&auth).await, json!(true));
     let r = m.sign_up(&email).await;
     assert!(r.text().contains("Email already taken"), "{}", r.text());
+}
+
+async fn sweep_in(m: &Moving, days: i64) -> vlpds::xrpc::scheduled_deletion::Swept {
+    let at = chrono::Utc::now() + chrono::Duration::days(days);
+    vlpds::xrpc::scheduled_deletion::sweep(&m.new.app, at, 100).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_in_unconfirmed_for_seven_days_is_cancelled() {
+    let m = Moving::start().await;
+    let dave = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let handle = format!("{}.vlpds.test", crate::common::unique_name("mv"));
+    let created = m.move_in(&dave, &email, json!({"captchaToken": "pass", "handle": handle})).await.ok();
+    let auth = session(&created);
+    let v = m.new.xrpc.get("vlpds.admin.getDevMail", &[("email", email.as_str())], &Auth::Admin).await.ok();
+    let body = v["messages"].as_array().unwrap().last().unwrap()["body"].as_str().unwrap().to_string();
+    assert!(body.contains("Confirm within 7 days to finish moving your account here."), "{body}");
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    let at = chrono::DateTime::parse_from_rfc3339(s["deletionScheduledAt"].as_str().unwrap()).unwrap();
+    let days = (at.to_utc() - chrono::Utc::now()).num_hours();
+    assert!((7 * 24 - 1..=7 * 24).contains(&days), "{s}");
+
+    assert_eq!(sweep_in(&m, 6).await.unconfirmed, 0);
+    assert!(m.new.app.account(&dave.did).await.is_ok());
+    let swept = sweep_in(&m, 8).await;
+    assert_eq!((swept.unconfirmed, swept.deleted), (1, 1), "{swept:?}");
+    assert!(m.new.app.account(&dave.did).await.is_err());
+    // its handle is free again
+    let erin = m.leaving().await;
+    let r = m.move_in(&erin, &email, json!({"captchaToken": "pass", "handle": handle})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confirming_first_keeps_the_move_and_activation_still_works() {
+    let m = Moving::start().await;
+    let fay = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&fay, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let token = m.mail_token(&email, "confirm_email").await;
+    m.new.xrpc.post("com.atproto.server.confirmEmail", &json!({"email": email, "token": token}), &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(false));
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    assert!(s.get("deletionScheduledAt").is_none(), "{s}");
+    assert_eq!(sweep_in(&m, 8).await.deleted, 0);
+    m.point_here(&fay.did, &auth).await;
+    m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
 }

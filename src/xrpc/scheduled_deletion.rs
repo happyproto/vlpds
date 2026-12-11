@@ -13,6 +13,12 @@
 //! delete refused in the worker unless the account is still due, so a
 //! reactivation racing the sweep wins. `D/` outlives the repo delete: a
 //! deletion that stopped partway is finished by the next pass.
+//!
+//! An account moved in on a CAPTCHA gets a `deleteAfter` when it's created
+//! ([`super::server::MOVE_IN_CONFIRM_DAYS`]), cleared once its email is
+//! confirmed: unconfirmed by then, the move is cancelled. That one is due
+//! at its `deleteAfter`, without the hold, and swept even without
+//! `--delete-after`.
 
 use super::server::{delete_from, finish_delete, DeleteFrom};
 use super::*;
@@ -24,8 +30,9 @@ pub const INTERVAL: Duration = Duration::from_secs(600);
 pub const MAX_PER_PASS: usize = 100;
 
 /// When `a` gets deleted. None: never (no `deleteAfter`, not deactivated,
-/// or taken down / suspended).
-pub fn due_at(a: &Account, min_hold: Duration) -> Option<DateTime<Utc>> {
+/// taken down / suspended, or `--delete-after` off and not a move-in
+/// waiting on its email).
+pub fn due_at(a: &Account, min_hold: Option<Duration>) -> Option<DateTime<Utc>> {
     if a.status.as_deref() != Some("deactivated") || a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
         return None;
     }
@@ -33,7 +40,10 @@ pub fn due_at(a: &Account, min_hold: Duration) -> Option<DateTime<Utc>> {
         a.extra.get(k).and_then(|v| v.as_str()).and_then(|t| DateTime::parse_from_rfc3339(t).ok()).map(|t| t.to_utc())
     };
     let delete_after = at("deleteAfter")?;
-    let hold = chrono::Duration::from_std(min_hold).unwrap_or(chrono::Duration::MAX);
+    if super::server::awaits_email(a) {
+        return Some(delete_after);
+    }
+    let hold = chrono::Duration::from_std(min_hold?).unwrap_or(chrono::Duration::MAX);
     let held_until = at("deactivatedAt").and_then(|t| t.checked_add_signed(hold)).unwrap_or(DateTime::<Utc>::MAX_UTC);
     Some(delete_after.max(held_until))
 }
@@ -41,7 +51,7 @@ pub fn due_at(a: &Account, min_hold: Duration) -> Option<DateTime<Utc>> {
 /// `deletionScheduledAt` for getSession and the admin account view: when
 /// the sweep deletes `a`, if it will.
 pub fn scheduled_at(app: &App, a: &Account) -> Option<String> {
-    let t = due_at(a, app.config.delete_after_min_hold?)?;
+    let t = due_at(a, app.config.delete_after_min_hold)?;
     Some(t.to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
 }
 
@@ -55,10 +65,14 @@ pub struct Swept {
     /// Reactivated while being deleted: kept.
     pub raced: usize,
     pub failed: usize,
+    /// Moves in that never confirmed their email, cancelled (also counted
+    /// in `deleted`).
+    pub unconfirmed: usize,
 }
 
 enum Outcome {
     Deleted,
+    Unconfirmed,
     Finished,
     Held,
     Raced,
@@ -68,7 +82,10 @@ enum Outcome {
 /// One pass over the `D/` rows of this node's shards, as of `now`.
 pub async fn sweep(app: &App, now: DateTime<Utc>, max: usize) -> Swept {
     let mut out = Swept::default();
-    let Some(min_hold) = app.config.delete_after_min_hold else { return out };
+    if !runs(app) {
+        return out;
+    }
+    let min_hold = app.config.delete_after_min_hold;
     let started = std::time::Instant::now();
     let fam = state::DELETE_AFTER_FAMILY;
     let mut found = Vec::new();
@@ -98,6 +115,11 @@ pub async fn sweep(app: &App, now: DateTime<Utc>, max: usize) -> Swept {
                 out.deleted += 1;
                 tracing::info!(%did, "scheduled deletion: account deleted");
             }
+            Ok(Outcome::Unconfirmed) => {
+                out.deleted += 1;
+                out.unconfirmed += 1;
+                tracing::info!(%did, "scheduled deletion: a move-in never confirmed its email, account deleted");
+            }
             Ok(Outcome::Finished) => out.finished += 1,
             Ok(Outcome::Held) => out.held += 1,
             Ok(Outcome::Raced) => {
@@ -122,7 +144,13 @@ pub async fn sweep(app: &App, now: DateTime<Utc>, max: usize) -> Swept {
         );
     }
     use crate::metrics as m;
-    for (r, n) in [("deleted", out.deleted), ("finished", out.finished), ("raced", out.raced), ("failed", out.failed)] {
+    for (r, n) in [
+        ("deleted", out.deleted),
+        ("finished", out.finished),
+        ("raced", out.raced),
+        ("failed", out.failed),
+        ("unconfirmed", out.unconfirmed),
+    ] {
         m::SCHEDULED_DELETION_ACCOUNTS.with_label_values(&[r]).inc_by(n as u64);
     }
     for (state, n) in [("scheduled", scheduled), ("held", out.held), ("deferred", scheduled - visited)] {
@@ -134,7 +162,7 @@ pub async fn sweep(app: &App, now: DateTime<Utc>, max: usize) -> Swept {
     out
 }
 
-async fn sweep_one(app: &App, did: &str, now: DateTime<Utc>, min_hold: Duration) -> XResult<Outcome> {
+async fn sweep_one(app: &App, did: &str, now: DateTime<Utc>, min_hold: Option<Duration>) -> XResult<Outcome> {
     // moved away since the scan: its new owner sweeps it
     app.partition(did)?;
     let from = match delete_from(app, did).await {
@@ -169,12 +197,13 @@ async fn sweep_one(app: &App, did: &str, now: DateTime<Utc>, min_hold: Duration)
                 Some(t) if t <= now => Ok(()),
                 _ => Err(WriteError::Invalid("no longer scheduled for deletion".into())),
             });
+            let unconfirmed = super::server::awaits_email(&a);
             match finish_delete(app, did, from, "delete_after", Some(check)).await {
                 Err(e) if e.error == "InvalidRequest" => return Ok(Outcome::Raced),
                 r => r?,
             }
             drop_row(app, did).await?;
-            Ok(Outcome::Deleted)
+            Ok(if unconfirmed { Outcome::Unconfirmed } else { Outcome::Deleted })
         }
     }
 }
@@ -190,9 +219,15 @@ async fn drop_row(app: &App, did: &str) -> XResult<()> {
     .await
 }
 
+/// With `--delete-after`, or with `--signup-captcha` for the moves in that
+/// never confirm.
+fn runs(app: &App) -> bool {
+    app.config.delete_after_min_hold.is_some() || app.config.signup_captcha.is_some()
+}
+
 pub fn spawn(app: Arc<App>) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        if app.config.delete_after_min_hold.is_none() {
+        if !runs(&app) {
             return;
         }
         crate::metrics::init_scheduled_deletion_counters();
@@ -226,32 +261,44 @@ mod tests {
     }
 
     #[test]
+    fn an_unconfirmed_move_in_is_due_at_its_delete_after_even_without_the_flag() {
+        let mut a = account(
+            &[("deleteAfter", "2026-01-08T00:00:00Z"), ("deactivatedAt", "2026-01-07T00:00:00Z")],
+            Some("deactivated"),
+        );
+        assert_eq!(due_at(&a, None), None);
+        a.extra.insert("confirmEmailToActivate".into(), json!(true));
+        assert_eq!(due_at(&a, None), Some(t("2026-01-08T00:00:00Z")));
+        assert_eq!(due_at(&a, Some(Duration::from_secs(30 * 86_400))), Some(t("2026-01-08T00:00:00Z")));
+    }
+
+    #[test]
     fn due_is_the_later_of_delete_after_and_the_hold() {
         let day = Duration::from_secs(86_400);
         let a = account(
             &[("deactivatedAt", "2026-01-01T00:00:00Z"), ("deleteAfter", "2026-01-02T00:00:00Z")],
             Some("deactivated"),
         );
-        assert_eq!(due_at(&a, Duration::ZERO), Some(t("2026-01-02T00:00:00Z")));
-        assert_eq!(due_at(&a, 3 * day), Some(t("2026-01-04T00:00:00Z")));
+        assert_eq!(due_at(&a, Some(Duration::ZERO)), Some(t("2026-01-02T00:00:00Z")));
+        assert_eq!(due_at(&a, Some(3 * day)), Some(t("2026-01-04T00:00:00Z")));
         let past = account(
             &[("deactivatedAt", "2026-01-01T00:00:00Z"), ("deleteAfter", "2000-01-01T00:00:00Z")],
             Some("deactivated"),
         );
-        assert_eq!(due_at(&past, 3 * day), Some(t("2026-01-04T00:00:00Z")));
+        assert_eq!(due_at(&past, Some(3 * day)), Some(t("2026-01-04T00:00:00Z")));
     }
 
     #[test]
     fn never_due_unless_deactivated_with_delete_after() {
         let both = [("deactivatedAt", "2026-01-01T00:00:00Z"), ("deleteAfter", "2026-01-02T00:00:00Z")];
-        assert_eq!(due_at(&account(&both, None), Duration::ZERO), None);
-        assert_eq!(due_at(&account(&both, Some("takendown")), Duration::ZERO), None);
-        assert_eq!(due_at(&account(&both, Some("suspended")), Duration::ZERO), None);
+        assert_eq!(due_at(&account(&both, None), Some(Duration::ZERO)), None);
+        assert_eq!(due_at(&account(&both, Some("takendown")), Some(Duration::ZERO)), None);
+        assert_eq!(due_at(&account(&both, Some("suspended")), Some(Duration::ZERO)), None);
         let mut td = account(&both, Some("deactivated"));
         td.extra.insert("takedownRef".into(), json!("r"));
-        assert_eq!(due_at(&td, Duration::ZERO), None);
-        assert_eq!(due_at(&account(&both[..1], Some("deactivated")), Duration::ZERO), None);
+        assert_eq!(due_at(&td, Some(Duration::ZERO)), None);
+        assert_eq!(due_at(&account(&both[..1], Some("deactivated")), Some(Duration::ZERO)), None);
         let bad = [("deactivatedAt", "2026-01-01T00:00:00Z"), ("deleteAfter", "soon")];
-        assert_eq!(due_at(&account(&bad, Some("deactivated")), Duration::ZERO), None);
+        assert_eq!(due_at(&account(&bad, Some("deactivated")), Some(Duration::ZERO)), None);
     }
 }
