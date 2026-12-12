@@ -2552,9 +2552,11 @@ fn signup_passkey_binding(device_id: &str, flow_id: &str, did: &str) -> String {
 
 /// The form's handle, under a domain a person may use
 /// ([`crate::handle_domains::HandleDomains::signup_handle`]).
-pub(super) fn signup_handle(app: &App, v: &SignupValues) -> String {
-    app.handle_domains.signup_handle(&app.config.group_handle_domains, &v.handle, &v.domain)
+pub(super) fn signup_handle(app: &App, v: &SignupValues) -> Result<String, &'static str> {
+    app.handle_domains.signup_handle(&app.config.group_handle_domains, &v.handle, &v.domain).ok_or(GROUP_DOMAIN)
 }
+
+pub(super) const GROUP_DOMAIN: &str = "That domain is only for groups. Pick another one for your handle.";
 
 fn pending_values(p: &store::PasskeySignup) -> SignupValues {
     SignupValues {
@@ -2639,8 +2641,12 @@ async fn passkey_signup_start(
         }
         _ => Admission::Invite,
     };
+    let handle = match signup_handle(app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page(app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST),
+    };
     let inp = super::server::CreateAccountIn {
-        handle: signup_handle(app, &v),
+        handle,
         email: Some(v.email.clone()),
         invite_code: Some(v.invite_code.clone()).filter(|c| !c.is_empty()),
         admission,
@@ -2950,7 +2956,10 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         _ => {}
     }
     // the form asks for the first label; a full handle under a served domain is fine too
-    let handle = signup_handle(&app, &v);
+    let handle = match signup_handle(&app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page_with(&app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST, method.is_empty()),
+    };
     if app.config.require_email_confirmation {
         let s = super::pending_signup::Start {
             handle,

@@ -137,18 +137,19 @@ impl HandleDomains {
         }
     }
 
-    /// A sign-up form's handle: `handle` itself when it is under a domain a
-    /// person may use, else its first label under `domain` if that is one,
-    /// else under the primary.
-    pub fn signup_handle(&self, groups_only: &[String], handle: &str, domain: &str) -> String {
+    /// A sign-up form's handle: `handle` itself when it is under a served
+    /// domain, else its first label under `domain` if that is served, else
+    /// under the primary. None when that domain is one a person may not use.
+    pub fn signup_handle(&self, groups_only: &[String], handle: &str, domain: &str) -> Option<String> {
         let personal = self.personal(groups_only);
-        if let Some((_, d)) = self.under(handle) {
-            if personal.contains(&d) {
-                return handle.to_string();
+        let (handle, under) = match self.under(handle) {
+            Some((_, d)) => (handle.to_string(), d),
+            None => {
+                let d = self.served(domain).filter(|d| d == domain).unwrap_or_else(|| self.primary.clone());
+                (format!("{handle}.{d}"), d)
             }
-        }
-        let domain = self.served(domain).filter(|d| d == domain && personal.contains(d));
-        format!("{handle}.{}", domain.as_deref().unwrap_or(&self.primary))
+        };
+        personal.contains(&under).then_some(handle)
     }
 
     /// The served domain `name` is, or is under: the longest match on a
@@ -412,11 +413,13 @@ mod tests {
     fn signup_handles_stay_off_group_domains() {
         let d = with(&["groups.pds.test", "example.org"]);
         let g = vec!["groups.pds.test".to_string()];
-        assert_eq!(d.signup_handle(&g, "alice", "example.org"), "alice.example.org");
-        assert_eq!(d.signup_handle(&g, "alice", "groups.pds.test"), "alice.pds.test");
-        assert_eq!(d.signup_handle(&g, "alice.example.org", "pds.test"), "alice.example.org");
-        assert_eq!(d.signup_handle(&g, "alice.groups.pds.test", "pds.test"), "alice.groups.pds.test.pds.test");
-        assert_eq!(d.signup_handle(&[], "alice", "groups.pds.test"), "alice.groups.pds.test");
+        let h = |handle: &str, domain: &str| d.signup_handle(&g, handle, domain);
+        assert_eq!(h("alice", "example.org").as_deref(), Some("alice.example.org"));
+        assert_eq!(h("alice", "unknown.test").as_deref(), Some("alice.pds.test"));
+        assert_eq!(h("alice.example.org", "pds.test").as_deref(), Some("alice.example.org"));
+        assert_eq!(h("alice", "groups.pds.test"), None);
+        assert_eq!(h("alice.groups.pds.test", "pds.test"), None);
+        assert_eq!(d.signup_handle(&[], "alice", "groups.pds.test").as_deref(), Some("alice.groups.pds.test"));
     }
 
     #[test]

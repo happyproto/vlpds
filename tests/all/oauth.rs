@@ -1669,6 +1669,19 @@ async fn sign_up_leaves_out_group_handle_domains() {
     assert_eq!(st, 200);
     assert!(html.contains(">.vlpds.test<") && html.contains(">.other.test<"), "{html}");
     assert!(!html.contains("groups.vlpds.test"), "{html}");
+
+    // a reserved domain posted anyway: the form again, with the error
+    let csrf = csrf_of(&html);
+    let mut form = sign_up_form(&ru, &csrf, "grouphopeful", "gh@example.com", None);
+    form.push(("domain", "groups.vlpds.test"));
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &form).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("only for groups"), "{html}");
+    let csrf = csrf_of(&html);
+    let form = sign_up_form(&ru, &csrf, "grouphopeful.groups.vlpds.test", "gh@example.com", None);
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &form).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("only for groups"), "{html}");
 }
 
 /// prompt=create: the sign-up page. Creating an account there signs it in

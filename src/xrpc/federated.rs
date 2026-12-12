@@ -1199,7 +1199,10 @@ async fn signup_post(
     if invite_needed(&app, &p) && v.invite_code.is_empty() {
         return again("An invite code is required.".into(), StatusCode::BAD_REQUEST).await;
     }
-    let handle = super::oauth::signup_handle(&app, &v);
+    let handle = match super::oauth::signup_handle(&app, &v) {
+        Ok(h) => h,
+        Err(msg) => return again(msg.into(), StatusCode::BAD_REQUEST).await,
+    };
     let email_confirmed = verified && id.email.as_deref().is_some_and(|e| e.eq_ignore_ascii_case(&v.email));
     let inp = super::server::CreateAccountIn {
         handle,
