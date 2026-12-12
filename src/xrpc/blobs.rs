@@ -766,7 +766,7 @@ fn quarantine_path(app: &App, did: &str, cid: &str) -> object_store::path::Path 
 /// it off never collects a space's blobs). The generation is re-read after
 /// a miss, as `App::record_value` does: an import's commit may have moved
 /// it, and the generation it left be swept since.
-async fn referenced(p: &Partition, did: &str, cid: &str) -> anyhow::Result<bool> {
+pub(super) async fn referenced(p: &Partition, did: &str, cid: &str) -> anyhow::Result<bool> {
     let sc = state::space_blob_cid_prefix(did, cid);
     if p.db.scan(sc.clone()..vlsync_store::keys::prefix_end(&sc)).await?.next().await?.is_some() {
         return Ok(true);
