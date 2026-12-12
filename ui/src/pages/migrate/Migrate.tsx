@@ -8,7 +8,8 @@ import { fmtBytes, fmtNum } from '../../lib/format'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
 import { call, errText, setSession, XrpcError } from '../../lib/xrpc'
-import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, renderCaptcha, signupCaptchaOf, widgetClass, type Widget } from '../../lib/captcha'
+import { CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
+import { useCaptcha } from '../../components/Captcha'
 import {
   clearSecrets,
   copyBlobs,
@@ -33,7 +34,7 @@ import {
   type StepId,
 } from './flow'
 import type { RecordCounts } from './count'
-import { afterCreate, confirmProblem, ConfirmProblem, currentStep, type Created } from './progress'
+import { afterCreate, confirmProblem, ConfirmProblem, createAccountRequest, currentStep, resumedCreate, type Created, type SessionState } from './progress'
 import { copySpace, newScope, OLD_SCOPE, plan, reasonOf, servesSpaces, spaceLabel, type SpaceMove, type SpacePlan } from './spaces'
 import { beginSignIn, clientInfo, finishSignIn, forgetAll, isCallback, OAuthSession, sweepKeys } from '../../lib/oauth'
 
@@ -981,30 +982,19 @@ function CreateStep({
   const [error, setError] = useState<unknown>()
   const [existsAsk, setExistsAsk] = useState(false)
   const captcha = useMemo(() => signupCaptchaOf(describe), [describe])
-  const slot = useRef<HTMLDivElement>(null)
-  const widget = useRef<Widget | null>(null)
-  const [, setSolved] = useState(0)
-  const [captchaDown, setCaptchaDown] = useState(false)
+  const widget = useCaptcha(captcha)
   const needsCaptcha = !!captcha && !invite.trim()
 
-  useEffect(() => {
-    if (!captcha || !slot.current) return
-    let gone = false
-    renderCaptcha(slot.current, captcha, () => setSolved((n) => n + 1)).then(
-      (w) => (gone ? w.remove() : (widget.current = w)),
-      () => setCaptchaDown(true),
-    )
-    return () => {
-      gone = true
-      widget.current?.remove()
-      widget.current = null
-    }
-  }, [captcha])
+  // the earlier try's account may still wait on its email: confirm it before anything moves
+  const resumed = async () => {
+    const s = await newPds.call<SessionState>('com.atproto.server.getSession').catch(() => null)
+    return s ? resumedCreate(s, needsCaptcha) : needsCaptcha ? { emailPending: true, emailConfirmed: false } : {}
+  }
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
-    const token = needsCaptcha ? (widget.current?.token() ?? '') : ''
-    if (needsCaptcha && !token) {
+    const captchaToken = needsCaptcha ? widget.token() : ''
+    if (needsCaptcha && !captchaToken) {
       setError(new XrpcError(400, CaptchaProblem.Required, CAPTCHA_COPY[CaptchaProblem.Required]))
       return
     }
@@ -1014,14 +1004,20 @@ function CreateStep({
     let made: Partial<Saved> = {}
     try {
       // fresh each try: service tokens live about a minute
-      const { token } = await oldPds.call('com.atproto.server.getServiceAuth', {
+      const { token: serviceAuth } = await oldPds.call<{ token: string }>('com.atproto.server.getServiceAuth', {
         params: { aud: describe.did, lxm: 'com.atproto.server.createAccount' },
       })
       try {
-        const out = await call<Tokens & Created>('com.atproto.server.createAccount', {
-          auth: `Bearer ${token}`,
-          body: { did: saved.did, handle: saved.newHandle, email: email.trim(), password: pw, ...admission(invite, token) },
+        const req = createAccountRequest({
+          did: saved.did,
+          handle: saved.newHandle!,
+          email: email.trim(),
+          password: pw,
+          invite,
+          serviceAuth,
+          captchaToken,
         })
+        const out = await call<Tokens & Created>('com.atproto.server.createAccount', req)
         newPds.adopt(out)
         made = afterCreate(out)
       } catch (err) {
@@ -1029,7 +1025,7 @@ function CreateStep({
         if (!(err instanceof XrpcError && /already exists/i.test(err.message))) throw err
         try {
           const out = await newPds.login(pw)
-          update({ created: true, newHandle: out.handle, email: email.trim(), invite: undefined })
+          update({ created: true, newHandle: out.handle, email: email.trim(), invite: undefined, ...(await resumed()) })
           return
         } catch (e2) {
           if (e2 instanceof XrpcError && e2.error === 'AuthenticationRequired') {
@@ -1041,7 +1037,7 @@ function CreateStep({
       }
       update({ created: true, email: email.trim(), invite: undefined, ...made })
     } catch (err) {
-      if (token) widget.current?.reset()
+      if (captchaToken) widget.reset()
       setError(err)
     } finally {
       setBusy(false)
@@ -1049,9 +1045,11 @@ function CreateStep({
   }
 
   if (existsAsk) {
+    const signedIn = async (handle: string) =>
+      update({ created: true, newHandle: handle, email: email.trim(), invite: undefined, ...(await resumed()) })
     return (
       <Card title="Your account here already exists" sub="An earlier attempt created it. Sign in to it with the password you chose then to continue.">
-        <SignInInline pds={newPds} onDone={(handle) => update({ created: true, newHandle: handle, email: email.trim(), invite: undefined })} />
+        <SignInInline pds={newPds} onDone={(handle) => void signedIn(handle)} />
       </Card>
     )
   }
@@ -1109,11 +1107,7 @@ function CreateStep({
             />
           </Field>
         )}
-        {captcha && (
-          <div className="captcha" hidden={!needsCaptcha}>
-            {captchaDown ? <Notice kind="err">{CAPTCHA_COPY[CaptchaProblem.Unavailable]}</Notice> : <div className={widgetClass(captcha)} ref={slot} />}
-          </div>
-        )}
+        {widget.box(!needsCaptcha)}
         <div className="row end">
           <button type="submit" className="btn primary" disabled={busy}>
             {busy && <Spinner />}
@@ -1183,6 +1177,11 @@ function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; upd
   const [taken, setTaken] = useState(false)
   const [email, setEmail] = useState('')
   const problem = error instanceof XrpcError ? confirmProblem(error) : null
+  const deadline = useLoad<string | null>(
+    () => newPds.call<{ deletionScheduledAt?: string }>('com.atproto.server.getSession').then((s) => s.deletionScheduledAt ?? null),
+    [],
+  )
+  const by = deadline.data ? new Date(deadline.data).toLocaleDateString('en-US', { month: 'long', day: 'numeric', year: 'numeric' }) : null
 
   const attempt = async (what: 'confirm' | 'resend' | 'email', work: () => Promise<void>) => {
     setBusy(what)
@@ -1242,10 +1241,11 @@ function ConfirmStep({ saved, newPds, update }: { saved: Saved; newPds: Pds; upd
 
   return (
     <Card
-      title="Confirm your email"
+      title="Check your email"
       sub={
         <>
-          Enter the code we sent to {saved.email}. Until you do, your account on {hostOf(saved.oldPds)} stays the one that works.
+          We sent a code to {saved.email}. Enter it {by ? <>by {by}</> : 'within 7 days'} to finish moving your account here. If you don't confirm in time,
+          the move is cancelled and the copy here is deleted.
         </>
       }
     >

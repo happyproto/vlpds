@@ -210,9 +210,12 @@ even with `--invite-required`; one with a code is checked as before, and the CAP
 createAccount without a DID, the operator, and a sign-in provider's sign-up keep `--invite-required`
 as it is.
 
-The sign-up page shows the widget in place of the invite field, in a `<div class="captcha">` slot
-for the theme, and allows the provider's script and frame in its CSP; no other page loads it.
-Without JavaScript the page says to turn it on. `vlpds.account.startSignup` takes the widget's token
+The OAuth sign-up page shows the widget in place of the invite field, in a `<div class="captcha">` slot
+for the theme. Without JavaScript the page says to turn it on. The account app's sign-up
+(`/account/signup`) and `/migrate` show it too, with an invite code as the way around it. Those pages
+and the OAuth sign-up page allow the provider's script and frame in their CSP (for hCaptcha also its
+styles), as do the landing page and the rest of the account app, which share the sign-up page's
+bundle. The admin console and the docs don't load it. `vlpds.account.startSignup` takes the widget's token
 as `captchaToken`, and `describeServer` gives `"vlpds": {"signupCaptcha": {"provider", "siteKey"}}`
 for an app that renders the widget itself.
 

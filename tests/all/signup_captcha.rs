@@ -134,7 +134,7 @@ async fn post_sign_up(s: &Srv, b: &mut Browser, ru: &str, html: &str, label: &st
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
-async fn the_migrate_page_may_load_the_widget() {
+async fn the_sign_up_and_migrate_pages_may_load_the_widget() {
     let (url, _) = siteverify().await;
     let s = srv(&url, |_| {}).await;
     let r = s.http.get(format!("{}/migrate", s.base)).send().await.unwrap();
@@ -143,9 +143,14 @@ async fn the_migrate_page_may_load_the_widget() {
     assert!(csp.contains("script-src 'self' https://challenges.cloudflare.com;"), "{csp}");
     assert!(csp.contains("frame-src https://challenges.cloudflare.com;"), "{csp}");
     let plain = spawn().await;
-    let r = plain.http.get(format!("{}/migrate", plain.base)).send().await.unwrap();
-    let csp = r.headers()["content-security-policy"].to_str().unwrap().to_owned();
-    assert!(!csp.contains("challenges.cloudflare.com"), "{csp}");
+    for path in ["/migrate", "/account/signup", "/"] {
+        let r = s.http.get(format!("{}{path}", s.base)).send().await.unwrap();
+        let csp = r.headers()["content-security-policy"].to_str().unwrap().to_owned();
+        assert!(csp.contains("frame-src https://challenges.cloudflare.com;"), "{path}: {csp}");
+        let r = plain.http.get(format!("{}{path}", plain.base)).send().await.unwrap();
+        let csp = r.headers()["content-security-policy"].to_str().unwrap().to_owned();
+        assert!(!csp.contains("challenges.cloudflare.com"), "{path}: {csp}");
+    }
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

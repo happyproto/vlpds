@@ -1,5 +1,6 @@
 // Where a saved migration stands, and what createAccount's answer adds to it.
 
+import { admission } from '../../lib/captcha.ts'
 import type { Saved, StepId } from './flow'
 
 export function currentStep(s: Saved | null): StepId {
@@ -33,4 +34,33 @@ export function confirmProblem(e: { error: string; message: string }): ConfirmPr
   if (e.error === 'InvalidToken') return ConfirmProblem.WrongCode
   if (e.error === 'InvalidRequest' && /already in use/i.test(e.message)) return ConfirmProblem.EmailTaken
   return null
+}
+
+export type CreateAccountInput = {
+  did: string
+  handle: string
+  email: string
+  password: string
+  invite: string
+  /** The old server's service auth for createAccount: only ever the bearer. */
+  serviceAuth: string
+  /** The widget's answer, if the CAPTCHA was asked. */
+  captchaToken: string
+}
+
+export function createAccountRequest(i: CreateAccountInput) {
+  return {
+    auth: `Bearer ${i.serviceAuth}`,
+    body: { did: i.did, handle: i.handle, email: i.email, password: i.password, ...admission(i.invite, i.captchaToken) },
+  }
+}
+
+export type SessionState = { emailConfirmed?: boolean; deletionScheduledAt?: string }
+
+/** An account an earlier try made, signed in to: does it still wait on its email? A move-in that
+ * waits has its deletion scheduled; a CAPTCHA try is assumed to have made one that waits. */
+export function resumedCreate(s: SessionState, captchaTry: boolean): Partial<Saved> {
+  if (s.emailConfirmed) return {}
+  if (!s.deletionScheduledAt && !captchaTry) return {}
+  return { emailPending: true, emailConfirmed: false }
 }
