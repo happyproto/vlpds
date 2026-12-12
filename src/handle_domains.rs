@@ -125,6 +125,18 @@ impl HandleDomains {
         self.list().into_iter().map(|a| a.domain).collect()
     }
 
+    /// The names a person's handle may be under: all but `groups_only`, or
+    /// all of them if that would leave none.
+    pub fn personal(&self, groups_only: &[String]) -> Vec<String> {
+        let all = self.names();
+        let some: Vec<String> = all.iter().filter(|d| !groups_only.contains(d)).cloned().collect();
+        if some.is_empty() {
+            all
+        } else {
+            some
+        }
+    }
+
     /// The served domain `name` is, or is under: the longest match on a
     /// label boundary, ASCII case ignored.
     pub fn served(&self, name: &str) -> Option<String> {

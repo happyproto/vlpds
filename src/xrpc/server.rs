@@ -1466,6 +1466,11 @@ async fn describe_server(State(app): AppState) -> Json<J> {
     if app.config.groups {
         vl.insert("groups".into(), json!(true));
     }
+    if !app.config.group_handle_domains.is_empty() {
+        // availableUserDomains entries the sign-up pages leave out
+        let d: Vec<String> = app.config.group_handle_domains.iter().map(|d| format!(".{d}")).collect();
+        vl.insert("groupHandleDomains".into(), json!(d));
+    }
     if app.config.controlled_accounts {
         vl.insert("controlledAccounts".into(), json!(true));
     }

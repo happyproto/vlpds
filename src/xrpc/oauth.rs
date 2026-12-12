@@ -2471,7 +2471,7 @@ fn signup_page_with(
 ) -> Response {
     let csrf = flow.csrf(app);
     let name = server_name(app);
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let form = ui::SignupForm {
         handle: &v.handle,
@@ -4318,7 +4318,7 @@ pub(super) async fn federated_signup_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let name = server_name(app);
     let render = |device_id: &str, ctx: Option<&ui::Ctx>| {

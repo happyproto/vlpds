@@ -865,6 +865,10 @@ struct Args {
     /// serve the org.atgrp.* methods for them. Needs --spaces.
     #[arg(long, env = "VLPDS_GROUPS", requires = "spaces")]
     groups: bool,
+    /// Handle domains for group accounts only (comma-separated): the sign-up
+    /// and move-in pages don't offer them for a person's handle.
+    #[arg(long, env = "VLPDS_GROUP_HANDLE_DOMAINS", value_delimiter = ',')]
+    group_handle_domains: Vec<String>,
     /// Most records one account's repo in one space may hold (--spaces).
     /// getRepo exports a space repo as a CAR with one index block, about
     /// 60 bytes per record.
@@ -1802,6 +1806,12 @@ async fn run(args: Args) -> anyhow::Result<()> {
         resolve_lexicons: args.resolve_lexicons.then_some(vlpds::lexicon::RESOLVE_TIMEOUT),
         spaces: args.spaces,
         groups: args.groups,
+        group_handle_domains: args
+            .group_handle_domains
+            .iter()
+            .map(|d| d.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase())
+            .filter(|d| !d.is_empty())
+            .collect(),
         space_repo_max_records: args.space_repo_max_records.max(1),
         space_oplog_retention: match args.space_oplog_retention.as_str() {
             "off" | "none" => None,

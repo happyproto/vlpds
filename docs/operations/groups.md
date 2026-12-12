@@ -47,6 +47,12 @@ with one and not the other. With it:
   authority is a group hosted here. Any other account gets
   `UnsupportedPolicy`, and a group can use no other policy.
 
+To keep a handle domain for groups, add it (`vlpds admin handle-domain add`) and
+list it in `--group-handle-domains` (`VLPDS_GROUP_HANDLE_DOMAINS`, comma-separated).
+`describeServer` still lists it in `availableUserDomains` and also in
+`vlpds.groupHandleDomains`. The sign-up, OAuth sign-up and move-in pages don't
+offer it for a person's handle, unless it is the only domain.
+
 Without it nothing changes. `org.atgrp.*` calls are proxied like any other
 NSID, so people here can still belong to groups hosted elsewhere. The bundled
 `org.atgrp.*` lexicons validate those records either way.

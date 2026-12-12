@@ -200,6 +200,8 @@ pub struct Config {
     /// Atmosphere Groups (`--groups`; src/groups): group accounts and their
     /// `org.atgrp.*` methods. Needs `spaces`.
     pub groups: bool,
+    /// `--group-handle-domains`: not offered for a person's handle.
+    pub group_handle_domains: Vec<String>,
     /// Most records an account's repo in one space holds.
     pub space_repo_max_records: u64,
     /// How long space oplog rows are kept. None: forever.
@@ -414,6 +416,7 @@ impl Default for Config {
             resolve_lexicons: None,
             spaces: false,
             groups: false,
+            group_handle_domains: Vec::new(),
             space_repo_max_records: crate::space::DEFAULT_MAX_RECORDS,
             space_oplog_retention: Some(crate::space::retention::DEFAULT_RETENTION),
             max_import_bytes: crate::xrpc::DEFAULT_MAX_IMPORT_BYTES,
