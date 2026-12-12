@@ -374,6 +374,7 @@ async fn the_mailed_link_confirms_a_captcha_sign_up_and_waits_on_the_caps() {
     let (st, _, html) = crate::email_confirm::post_check(&s, &mut b, &did, &html, &pairs).await;
     assert_eq!(st, 429, "{html}");
     assert!(html.contains("try the same code again later today"), "{html}");
+    assert!(html.contains(&format!("value=\"{code}\"")), "the code is kept: {html}");
 
     set_limits(&s, 1, json!({"signup-cluster-hour": {"points": 50}})).await;
     let (st, _, done) = phone.post(&s, "/oauth/sign-up/confirm", &[("id", &did), ("t", &t)]).await;
@@ -585,6 +586,8 @@ impl Moving {
             c.invite_required = true;
             c.rate_limits_enabled = true;
             c.signup_captcha = Some(Arc::new(captcha));
+            // the cancelled moves are swept without --delete-after
+            c.delete_after_min_hold = None;
         })
         .await;
         let new_did = new.pds_did().await;
@@ -669,6 +672,12 @@ async fn a_captcha_move_in_waits_on_its_email_to_activate() {
     let r = m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await;
     r.err(400, "EmailConfirmationRequired");
     assert_eq!(m.activated(&auth).await, json!(false));
+    // deactivated meanwhile: no writes, nothing served
+    let post = json!({"$type": "app.bsky.feed.post", "text": "hi", "createdAt": "2026-12-11T00:00:00Z"});
+    let probe = json!({"repo": alice.did, "collection": "app.bsky.feed.post", "record": post});
+    m.new.xrpc.post("com.atproto.repo.createRecord", &probe, &auth).await.err(401, "AccountDeactivated");
+    let q = [("did", alice.did.as_str())];
+    m.new.xrpc.get("com.atproto.sync.getLatestCommit", &q, &Auth::None).await.err(400, "RepoDeactivated");
 
     // the mailed token confirms the address and finishes the move
     let token = m.mail_token(&email, "confirm_email").await;
@@ -742,4 +751,99 @@ async fn captcha_move_ins_share_the_networks_sign_up_limit_and_invites_are_uncha
     assert_eq!(m.activated(&auth).await, json!(true));
     let r = m.sign_up(&email).await;
     assert!(r.text().contains("Email already taken"), "{}", r.text());
+}
+
+async fn sweep_in(m: &Moving, days: i64) -> vlpds::xrpc::scheduled_deletion::Swept {
+    let at = chrono::Utc::now() + chrono::Duration::days(days);
+    vlpds::xrpc::scheduled_deletion::sweep(&m.new.app, at, 100).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_move_in_unconfirmed_for_seven_days_is_cancelled() {
+    let m = Moving::start().await;
+    let dave = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let handle = format!("{}.vlpds.test", crate::common::unique_name("mv"));
+    let created = m.move_in(&dave, &email, json!({"captchaToken": "pass", "handle": handle})).await.ok();
+    let auth = session(&created);
+    let v = m.new.xrpc.get("vlpds.admin.getDevMail", &[("email", email.as_str())], &Auth::Admin).await.ok();
+    let body = v["messages"].as_array().unwrap().last().unwrap()["body"].as_str().unwrap().to_string();
+    assert!(body.contains("Confirm within 7 days to finish moving your account here."), "{body}");
+    assert!(body.contains("If you've already pointed your account at this server, confirm now"), "{body}");
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    let at = chrono::DateTime::parse_from_rfc3339(s["deletionScheduledAt"].as_str().unwrap()).unwrap();
+    let days = (at.to_utc() - chrono::Utc::now()).num_hours();
+    assert!((7 * 24 - 1..=7 * 24).contains(&days), "{s}");
+
+    assert_eq!(sweep_in(&m, 6).await.unconfirmed, 0);
+    assert!(m.new.app.account(&dave.did).await.is_ok());
+    let swept = sweep_in(&m, 8).await;
+    assert_eq!((swept.unconfirmed, swept.deleted), (1, 1), "{swept:?}");
+    assert!(m.new.app.account(&dave.did).await.is_err());
+    // its handle is free again
+    let erin = m.leaving().await;
+    let r = m.move_in(&erin, &email, json!({"captchaToken": "pass", "handle": handle})).await;
+    assert_eq!(r.status, 200, "{}", r.text());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn confirming_first_keeps_the_move_and_activation_still_works() {
+    let m = Moving::start().await;
+    let fay = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&fay, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let token = m.mail_token(&email, "confirm_email").await;
+    m.new.xrpc.post("com.atproto.server.confirmEmail", &json!({"email": email, "token": token}), &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(false));
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    assert!(s.get("deletionScheduledAt").is_none(), "{s}");
+    assert_eq!(sweep_in(&m, 8).await.deleted, 0);
+    m.point_here(&fay.did, &auth).await;
+    m.new.xrpc.post_empty("com.atproto.server.activateAccount", &auth).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn deactivating_a_waiting_move_in_only_brings_its_deadline_closer() {
+    let m = Moving::start().await;
+    let gus = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&gus, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let deadline = || async {
+        let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+        s["deletionScheduledAt"].as_str().map(str::to_string)
+    };
+    let first = deadline().await.expect("a deadline");
+    let later = (chrono::Utc::now() + chrono::Duration::days(365)).to_rfc3339();
+    for body in [json!({}), json!({"deleteAfter": later})] {
+        m.new.xrpc.post("com.atproto.server.deactivateAccount", &body, &auth).await.ok();
+        assert_eq!(deadline().await.as_deref(), Some(first.as_str()), "{body}");
+    }
+    let sooner = (chrono::Utc::now() + chrono::Duration::days(1)).to_rfc3339();
+    m.new.xrpc.post("com.atproto.server.deactivateAccount", &json!({"deleteAfter": sooner}), &auth).await.ok();
+    assert_ne!(deadline().await.as_deref(), Some(first.as_str()));
+    assert_eq!(sweep_in(&m, 2).await.unconfirmed, 1);
+    assert!(m.new.app.account(&gus.did).await.is_err());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_operator_activating_a_waiting_move_in_vouches_for_it() {
+    let m = Moving::start().await;
+    let hal = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&hal, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let body = json!({"subject": crate::common::repo_ref(&hal.did), "deactivated": {"applied": false}});
+    m.new.xrpc.post("com.atproto.admin.updateSubjectStatus", &body, &Auth::Admin).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+    // no longer a waiting move-in: its address is claimed, no deadline comes back
+    let r = m.sign_up(&email).await;
+    assert!(r.text().contains("Email already taken"), "{}", r.text());
+    m.new.xrpc.post("com.atproto.server.deactivateAccount", &json!({}), &auth).await.ok();
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    assert!(s.get("deletionScheduledAt").is_none(), "{s}");
+    assert_eq!(sweep_in(&m, 30).await.deleted, 0);
+    assert!(m.new.app.account(&hal.did).await.is_ok());
 }

@@ -1690,6 +1690,9 @@ fn signup_refusal(e: &XrpcError) -> &'static str {
 const CONFIRM_TO_ACTIVATE: &str = "confirmEmailToActivate";
 /// activateAccount was asked while the email waited: confirming activates.
 const ACTIVATE_ON_CONFIRM: &str = "activateOnEmailConfirm";
+/// Unconfirmed that long, the move is cancelled: the scheduled-deletion
+/// sweep deletes the account (its `deleteAfter`).
+pub const MOVE_IN_CONFIRM_DAYS: u64 = 7;
 
 pub(super) fn awaits_email(a: &Account) -> bool {
     a.extra.get(CONFIRM_TO_ACTIVATE).is_some_and(|v| v.as_bool() == Some(true))
@@ -1959,6 +1962,8 @@ async fn create_account_checked(
     }
     if unclaimed_email {
         set_extra(&mut acct, CONFIRM_TO_ACTIVATE, json!(true));
+        let until = chrono::Utc::now() + chrono::Duration::days(MOVE_IN_CONFIRM_DAYS as i64);
+        set_extra(&mut acct, "deleteAfter", json!(until.to_rfc3339_opts(chrono::SecondsFormat::Millis, true)));
     }
     if let Some(c) = &controllers {
         set_extra(&mut acct, super::controlled::CONTROLLERS, json!(c));
@@ -2709,36 +2714,60 @@ struct DeactivateIn {
     delete_after: Option<String>,
 }
 
+fn earlier(a: Option<&str>, b: Option<&str>) -> Option<String> {
+    let at = |t: &str| chrono::DateTime::parse_from_rfc3339(t).ok();
+    match (a, b) {
+        (Some(x), Some(y)) if at(y).is_some_and(|y| at(x).is_none_or(|x| y < x)) => Some(y.to_string()),
+        (Some(x), _) => Some(x.to_string()),
+        (None, y) => y.map(str::to_string),
+    }
+}
+
 pub(super) async fn set_deactivated(
     app: &App,
     did: &str,
     deactivated: bool,
     delete_after: Option<String>,
 ) -> XResult<Account> {
-    update_account(app, did, !deactivated, true, move |a| {
-        if deactivated {
-            if a.extra.get("deactivatedAt").is_none_or(|v| v.is_null()) {
-                set_extra(a, "deactivatedAt", json!(vlatproto::events::now_rfc3339()));
+    let (before, after) = app
+        .mutate_account(did, !deactivated, true, false, move |a| {
+            if deactivated {
+                if a.extra.get("deactivatedAt").is_none_or(|v| v.is_null()) {
+                    set_extra(a, "deactivatedAt", json!(vlatproto::events::now_rfc3339()));
+                }
+                let delete_after = match awaits_email(a) {
+                    // a move-in waiting on its email keeps its deadline, or an earlier one
+                    true => earlier(a.extra.get("deleteAfter").and_then(|v| v.as_str()), delete_after.as_deref()),
+                    false => delete_after,
+                };
+                set_extra(a, "deleteAfter", delete_after.map(J::String).unwrap_or(J::Null));
+            } else {
+                if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
+                    return Err(XrpcError::bad("AccountNotFound", "user not found"));
+                }
+                set_extra(a, "deactivatedAt", J::Null);
+                set_extra(a, "deleteAfter", J::Null);
+                // the operator activating a move-in waiting on its email vouches for it
+                a.extra.remove(CONFIRM_TO_ACTIVATE);
+                a.extra.remove(ACTIVATE_ON_CONFIRM);
             }
-            set_extra(a, "deleteAfter", delete_after.map(J::String).unwrap_or(J::Null));
-        } else {
-            if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
-                return Err(XrpcError::bad("AccountNotFound", "user not found"));
+            recompute_status(a);
+            Ok(true)
+        })
+        .await?;
+    // a deactivated account's DID resolves through the directory from
+    // now on (identity::serves_local_doc): not from a stale cache entry
+    app.did_resolver.invalidate(did);
+    let event = if deactivated { "deactivated" } else { "reactivated" };
+    crate::metrics::ACCOUNT_EVENTS.with_label_values(&[event]).inc();
+    if !deactivated && awaits_email(&before) {
+        if let Some(email) = &after.email {
+            if !matches!(claim_email(app, email, did).await, Ok(true)) {
+                tracing::warn!(%did, "activated by the operator, its email held by another account");
             }
-            set_extra(a, "deactivatedAt", J::Null);
-            set_extra(a, "deleteAfter", J::Null);
         }
-        recompute_status(a);
-        Ok(())
-    })
-    .await
-    .inspect(|_| {
-        // a deactivated account's DID resolves through the directory from
-        // now on (identity::serves_local_doc): not from a stale cache entry
-        app.did_resolver.invalidate(did);
-        let event = if deactivated { "deactivated" } else { "reactivated" };
-        crate::metrics::ACCOUNT_EVENTS.with_label_values(&[event]).inc();
-    })
+    }
+    Ok(after)
 }
 
 async fn deactivate_account(
@@ -2799,13 +2828,20 @@ async fn activate_account(State(app): AppState, Auth(creds): Auth) -> XResult<St
     let did = full_access(&creds)?;
     let acct = app.account(&did).await.map_err(|_| XrpcError::bad("AccountNotFound", "user not found"))?;
     assert_valid_did_doc(&app, &acct).await?;
-    if awaits_email(&acct) && !acct.email_confirmed {
-        update_account(&app, &did, false, false, |a| {
-            set_extra(a, ACTIVATE_ON_CONFIRM, json!(true));
-            Ok(())
-        })
-        .await?;
-        return Err(XrpcError::bad("EmailConfirmationRequired", EMAIL_TO_ACTIVATE));
+    if awaits_email(&acct) {
+        // in the same write as confirmEmail's check of it: one of the two activates
+        let (_, after) = app
+            .mutate_account(&did, false, false, false, |a| {
+                if !awaits_email(a) {
+                    return Ok(false);
+                }
+                set_extra(a, ACTIVATE_ON_CONFIRM, json!(true));
+                Ok(true)
+            })
+            .await?;
+        if awaits_email(&after) {
+            return Err(XrpcError::bad("EmailConfirmationRequired", EMAIL_TO_ACTIVATE));
+        }
     }
     activate(&app, &did).await?;
     Ok(StatusCode::OK)
@@ -3295,10 +3331,11 @@ async fn mail_confirmation(app: &App, did: &str) -> XResult<()> {
         use crate::ratelimit::*;
         check(&[&REQUEST_EMAIL_CONFIRMATION_DAY, &REQUEST_EMAIL_CONFIRMATION_HOUR], did, 1)?;
     }
-    let (_, email) = mailable_account(app, did).await?;
+    let (acct, email) = mailable_account(app, did).await?;
     let permit = mail_permit(app, Some(did), &email, "confirm_email", true).await?;
     let token = create_email_token(app, did, "confirm_email").await?;
-    deliver(app, permit, &email, crate::mail::Email::ConfirmEmail { token: &token });
+    let move_in_days = awaits_email(&acct).then_some(MOVE_IN_CONFIRM_DAYS);
+    deliver(app, permit, &email, crate::mail::Email::ConfirmEmail { token: &token, move_in_days });
     Ok(())
 }
 
@@ -3331,19 +3368,24 @@ async fn confirm_email(
     let confirmed = update_account(&app, &did, false, false, move |a| {
         a.email_confirmed = true;
         set_extra(a, "emailConfirmedAt", json!(vlatproto::events::now_rfc3339()));
-        a.extra.remove(CONFIRM_TO_ACTIVATE);
+        if awaits_email(a) {
+            a.extra.remove(CONFIRM_TO_ACTIVATE);
+            set_extra(a, "deleteAfter", J::Null);
+        }
         Ok(())
     })
     .await;
-    if let Err(e) = confirmed {
-        if claiming {
-            release_email(&app, &email, &did).await;
+    let acct = match confirmed {
+        Ok(a) => a,
+        Err(e) => {
+            if claiming {
+                release_email(&app, &email, &did).await;
+            }
+            return Err(e);
         }
-        return Err(e);
-    }
+    };
     if claiming && acct.extra.get(ACTIVATE_ON_CONFIRM).is_some_and(|v| v.as_bool() == Some(true)) {
         // the move asked to finish while it waited
-        let acct = app.account(&did).await?;
         match assert_valid_did_doc(&app, &acct).await {
             Ok(()) => activate(&app, &did).await?,
             Err(e) => tracing::info!(%did, "confirmed, not activated: {}", e.message),

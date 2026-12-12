@@ -225,7 +225,14 @@ waits on its email:
   and mails a confirmation token (`emailSent` is false when the mail limits held it back;
   requestEmailConfirmation sends another).
 - activateAccount answers 400 `EmailConfirmationRequired` until confirmEmail succeeds. Once it was
-  asked (and the DID document checked out), confirming the email activates the account.
+  asked (and the DID document checked out), confirming the email activates the account, whichever
+  of the two came first.
+- It has 7 days to confirm: the account is created with a `deleteAfter` (getSession's
+  `deletionScheduledAt`), and the mail says so. Unconfirmed by then, the move is cancelled: the
+  scheduled-deletion sweep deletes the account, which frees its handle and blobs, even without
+  `--delete-after`. `vlpds_scheduled_deletion_accounts_total{result="unconfirmed"}` counts these,
+  logged as "a move-in never confirmed its email". Confirming clears the `deleteAfter`. Until
+  then, deactivateAccount can only bring the deadline closer, never clear or extend it.
 - Until it's confirmed, the address holds no claim: a sign-up or another move-in may take it. If one
   does, confirmEmail answers 400 `InvalidRequest` ("already in use"), and the account sets another
   address with updateEmail and confirms that one.
