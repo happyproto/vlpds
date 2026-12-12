@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict'
 import { test } from 'node:test'
-import { afterCreate, confirmProblem, ConfirmProblem, currentStep } from '../src/pages/migrate/progress.ts'
+import { afterCreate, confirmProblem, ConfirmProblem, createAccountRequest, currentStep, resumedCreate } from '../src/pages/migrate/progress.ts'
 import type { Saved } from '../src/pages/migrate/flow.ts'
 
 const created: Saved = {
@@ -48,4 +48,36 @@ test('confirmEmail’s refusals', () => {
     ConfirmProblem.EmailTaken,
   )
   assert.equal(confirmProblem({ error: 'InvalidRequest', message: 'something else' }), null)
+})
+
+const input = {
+  did: created.did,
+  handle: 'alice.hpy.camp',
+  email: 'alice@example.com',
+  password: 'pw',
+  invite: '',
+  serviceAuth: 'eyJ.service-auth.jwt',
+  captchaToken: 'widget-answer',
+}
+
+test('createAccount sends the widget’s answer as captchaToken and the service auth only as the bearer', () => {
+  const r = createAccountRequest(input)
+  assert.equal(r.auth, 'Bearer eyJ.service-auth.jwt')
+  assert.equal((r.body as { captchaToken?: string }).captchaToken, 'widget-answer')
+  assert.ok(!JSON.stringify(r.body).includes('service-auth'))
+})
+
+test('with an invite, createAccount sends the code and no CAPTCHA answer', () => {
+  const r = createAccountRequest({ ...input, invite: ' code-1 ', captchaToken: '' })
+  assert.deepEqual(r.body, { did: created.did, handle: 'alice.hpy.camp', email: 'alice@example.com', password: 'pw', inviteCode: 'code-1' })
+})
+
+test('an account an earlier try made resumes at the confirm step while its email waits', () => {
+  const waiting = { emailConfirmed: false, deletionScheduledAt: '2026-12-18T22:00:00.000Z' }
+  const r = resumedCreate(waiting, false)
+  assert.deepEqual(r, { emailPending: true, emailConfirmed: false })
+  assert.equal(currentStep({ ...created, ...r }), 'confirm')
+  assert.deepEqual(resumedCreate({ emailConfirmed: false }, true), { emailPending: true, emailConfirmed: false })
+  assert.deepEqual(resumedCreate({ emailConfirmed: true, deletionScheduledAt: waiting.deletionScheduledAt }, true), {})
+  assert.deepEqual(resumedCreate({ emailConfirmed: false }, false), {})
 })
