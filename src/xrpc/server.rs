@@ -2729,35 +2729,45 @@ pub(super) async fn set_deactivated(
     deactivated: bool,
     delete_after: Option<String>,
 ) -> XResult<Account> {
-    update_account(app, did, !deactivated, true, move |a| {
-        if deactivated {
-            if a.extra.get("deactivatedAt").is_none_or(|v| v.is_null()) {
-                set_extra(a, "deactivatedAt", json!(vlatproto::events::now_rfc3339()));
+    let (before, after) = app
+        .mutate_account(did, !deactivated, true, false, move |a| {
+            if deactivated {
+                if a.extra.get("deactivatedAt").is_none_or(|v| v.is_null()) {
+                    set_extra(a, "deactivatedAt", json!(vlatproto::events::now_rfc3339()));
+                }
+                let delete_after = match awaits_email(a) {
+                    // a move-in waiting on its email keeps its deadline, or an earlier one
+                    true => earlier(a.extra.get("deleteAfter").and_then(|v| v.as_str()), delete_after.as_deref()),
+                    false => delete_after,
+                };
+                set_extra(a, "deleteAfter", delete_after.map(J::String).unwrap_or(J::Null));
+            } else {
+                if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
+                    return Err(XrpcError::bad("AccountNotFound", "user not found"));
+                }
+                set_extra(a, "deactivatedAt", J::Null);
+                set_extra(a, "deleteAfter", J::Null);
+                // the operator activating a move-in waiting on its email vouches for it
+                a.extra.remove(CONFIRM_TO_ACTIVATE);
+                a.extra.remove(ACTIVATE_ON_CONFIRM);
             }
-            let delete_after = match awaits_email(a) {
-                // a move-in waiting on its email keeps its deadline, or an earlier one
-                true => earlier(a.extra.get("deleteAfter").and_then(|v| v.as_str()), delete_after.as_deref()),
-                false => delete_after,
-            };
-            set_extra(a, "deleteAfter", delete_after.map(J::String).unwrap_or(J::Null));
-        } else {
-            if a.extra.get("takedownRef").is_some_and(|v| !v.is_null()) {
-                return Err(XrpcError::bad("AccountNotFound", "user not found"));
+            recompute_status(a);
+            Ok(true)
+        })
+        .await?;
+    // a deactivated account's DID resolves through the directory from
+    // now on (identity::serves_local_doc): not from a stale cache entry
+    app.did_resolver.invalidate(did);
+    let event = if deactivated { "deactivated" } else { "reactivated" };
+    crate::metrics::ACCOUNT_EVENTS.with_label_values(&[event]).inc();
+    if !deactivated && awaits_email(&before) {
+        if let Some(email) = &after.email {
+            if !matches!(claim_email(app, email, did).await, Ok(true)) {
+                tracing::warn!(%did, "activated by the operator, its email held by another account");
             }
-            set_extra(a, "deactivatedAt", J::Null);
-            set_extra(a, "deleteAfter", J::Null);
         }
-        recompute_status(a);
-        Ok(())
-    })
-    .await
-    .inspect(|_| {
-        // a deactivated account's DID resolves through the directory from
-        // now on (identity::serves_local_doc): not from a stale cache entry
-        app.did_resolver.invalidate(did);
-        let event = if deactivated { "deactivated" } else { "reactivated" };
-        crate::metrics::ACCOUNT_EVENTS.with_label_values(&[event]).inc();
-    })
+    }
+    Ok(after)
 }
 
 async fn deactivate_account(

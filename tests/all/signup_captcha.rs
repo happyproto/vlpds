@@ -827,3 +827,23 @@ async fn deactivating_a_waiting_move_in_only_brings_its_deadline_closer() {
     assert_eq!(sweep_in(&m, 2).await.unconfirmed, 1);
     assert!(m.new.app.account(&gus.did).await.is_err());
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_operator_activating_a_waiting_move_in_vouches_for_it() {
+    let m = Moving::start().await;
+    let hal = m.leaving().await;
+    let email = format!("{}@example.com", crate::common::unique_name("mv"));
+    let created = m.move_in(&hal, &email, json!({"captchaToken": "pass"})).await.ok();
+    let auth = session(&created);
+    let body = json!({"subject": crate::common::repo_ref(&hal.did), "deactivated": {"applied": false}});
+    m.new.xrpc.post("com.atproto.admin.updateSubjectStatus", &body, &Auth::Admin).await.ok();
+    assert_eq!(m.activated(&auth).await, json!(true));
+    // no longer a waiting move-in: its address is claimed, no deadline comes back
+    let r = m.sign_up(&email).await;
+    assert!(r.text().contains("Email already taken"), "{}", r.text());
+    m.new.xrpc.post("com.atproto.server.deactivateAccount", &json!({}), &auth).await.ok();
+    let s = m.new.xrpc.get("com.atproto.server.getSession", &[], &auth).await.ok();
+    assert!(s.get("deletionScheduledAt").is_none(), "{s}");
+    assert_eq!(sweep_in(&m, 30).await.deleted, 0);
+    assert!(m.new.app.account(&hal.did).await.is_ok());
+}
