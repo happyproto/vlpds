@@ -2550,16 +2550,10 @@ fn signup_passkey_binding(device_id: &str, flow_id: &str, did: &str) -> String {
     format!("signup\0{device_id}\0{flow_id}\0{did}")
 }
 
-/// The form's handle: its first label under the chosen domain, or a full
-/// handle under a served one.
-fn signup_handle(app: &App, v: &SignupValues) -> String {
-    match app.handle_domains.under(&v.handle) {
-        Some(_) => v.handle.clone(),
-        None => {
-            let domain = app.handle_domains.served(&v.domain).filter(|d| *d == v.domain);
-            format!("{}.{}", v.handle, domain.as_deref().unwrap_or(app.handle_domains.primary()))
-        }
-    }
+/// The form's handle, under a domain a person may use
+/// ([`crate::handle_domains::HandleDomains::signup_handle`]).
+pub(super) fn signup_handle(app: &App, v: &SignupValues) -> String {
+    app.handle_domains.signup_handle(&app.config.group_handle_domains, &v.handle, &v.domain)
 }
 
 fn pending_values(p: &store::PasskeySignup) -> SignupValues {

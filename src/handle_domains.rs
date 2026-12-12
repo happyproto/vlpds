@@ -137,6 +137,20 @@ impl HandleDomains {
         }
     }
 
+    /// A sign-up form's handle: `handle` itself when it is under a domain a
+    /// person may use, else its first label under `domain` if that is one,
+    /// else under the primary.
+    pub fn signup_handle(&self, groups_only: &[String], handle: &str, domain: &str) -> String {
+        let personal = self.personal(groups_only);
+        if let Some((_, d)) = self.under(handle) {
+            if personal.contains(&d) {
+                return handle.to_string();
+            }
+        }
+        let domain = self.served(domain).filter(|d| d == domain && personal.contains(d));
+        format!("{handle}.{}", domain.as_deref().unwrap_or(&self.primary))
+    }
+
     /// The served domain `name` is, or is under: the longest match on a
     /// label boundary, ASCII case ignored.
     pub fn served(&self, name: &str) -> Option<String> {
@@ -392,6 +406,17 @@ mod tests {
         };
         d.install(doc, None);
         d
+    }
+
+    #[test]
+    fn signup_handles_stay_off_group_domains() {
+        let d = with(&["groups.pds.test", "example.org"]);
+        let g = vec!["groups.pds.test".to_string()];
+        assert_eq!(d.signup_handle(&g, "alice", "example.org"), "alice.example.org");
+        assert_eq!(d.signup_handle(&g, "alice", "groups.pds.test"), "alice.pds.test");
+        assert_eq!(d.signup_handle(&g, "alice.example.org", "pds.test"), "alice.example.org");
+        assert_eq!(d.signup_handle(&g, "alice.groups.pds.test", "pds.test"), "alice.groups.pds.test.pds.test");
+        assert_eq!(d.signup_handle(&[], "alice", "groups.pds.test"), "alice.groups.pds.test");
     }
 
     #[test]

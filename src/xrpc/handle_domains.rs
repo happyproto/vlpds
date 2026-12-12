@@ -28,6 +28,17 @@ pub fn internal_routes() -> Router<Arc<App>> {
 
 pub fn start(app: &Arc<App>) {
     hd::spawn_refresher(&app.handle_domains, app.store.clone());
+    if app.config.group_handle_domains.is_empty() {
+        return;
+    }
+    let app = app.clone();
+    tokio::spawn(async move {
+        let _ = hd::refresh(&app.handle_domains, &app.store).await;
+        let served = app.handle_domains.names();
+        for d in app.config.group_handle_domains.iter().filter(|d| !served.contains(d)) {
+            tracing::warn!(domain = %d, "--group-handle-domains: not a served handle domain");
+        }
+    });
 }
 
 fn node_id(app: &App) -> String {
