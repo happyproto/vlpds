@@ -342,6 +342,13 @@ struct Prepared {
     status: crate::lexicon::ValidationStatus,
 }
 
+/// The key a client named is checked as the reference does; one this server
+/// generates (a TID) isn't.
+fn record_key(given: Option<String>, generate: impl FnOnce() -> vlatproto::tid::Tid) -> XResult<String> {
+    check_rkey_slur(given.as_deref())?;
+    Ok(given.unwrap_or_else(|| generate().to_string()))
+}
+
 /// Reference prepareCreate/prepareUpdate of a space record. Its blobs are
 /// checked as a repo write's are (`check_blobs`), by the caller.
 async fn prepare(
@@ -352,7 +359,6 @@ async fn prepare(
     validate: Option<bool>,
 ) -> XResult<Prepared> {
     check_path(&collection, Some(&rkey))?;
-    check_rkey_slur(Some(&rkey))?;
     let schema = crate::lexicon::resolve_record_schema(app, &collection, validate).await;
     let (cid, bytes, blobs, status, decls) =
         encode_record(&mut record, &collection, &rkey, validate, schema.as_deref())?;
@@ -386,7 +392,7 @@ async fn create_record_inner(app: &Arc<App>, creds: &Credentials, body: RecordBo
     refuse_published(&collection)?;
     creds.need_space(&space.target(), SpaceAccess::Write("create", &collection))?;
     check_path(&collection, rkey.as_deref())?;
-    let rkey = rkey.unwrap_or_else(|| app.tids.next().to_string());
+    let rkey = record_key(rkey, || app.tids.next())?;
     let validate = validate_for(creds, &collection, validate);
     let p = prepare(app, collection, rkey, record, validate).await?;
     let _held = super::repo::check_blobs(app, &did, &p.decls).await?;
@@ -424,6 +430,7 @@ async fn put_record_inner(app: &Arc<App>, creds: &Credentials, body: RecordBody)
         // neither would do: the refusal names the create scope, as for a new record
         creds.need_space(&t, SpaceAccess::Write("create", &collection))?;
     }
+    check_rkey_slur(Some(&rkey))?;
     let validate = validate_for(creds, &collection, validate);
     let p = prepare(app, collection, rkey, record, validate).await?;
     let _held = super::repo::check_blobs(app, &did, &p.decls).await?;
@@ -528,8 +535,11 @@ async fn apply_writes_inner(app: &Arc<App>, creds: &Credentials, body: RecordBod
             continue;
         }
         let rkey = match (action, rkey) {
-            ("create", r) => r.unwrap_or_else(|| app.tids.next().to_string()),
-            (_, Some(r)) => r,
+            ("create", r) => record_key(r, || app.tids.next())?,
+            (_, Some(r)) => {
+                check_rkey_slur(Some(&r))?;
+                r
+            }
             (_, None) => return Err(XrpcError::bad("InvalidRequest", "update requires rkey")),
         };
         let value = w.get_mut("value").map(|x| std::mem::replace(x, JsonValue::Null)).unwrap_or(JsonValue::Null);
@@ -2638,6 +2648,17 @@ async fn list_writers(State(app): AppState, headers: HeaderMap, Query(q): Query<
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_a_key_the_client_named_meets_the_record_key_policy() {
+        use vlatproto::tid::Tid;
+        // a TID of 2026-12-12T01:13:16.638240Z, its base32 matching the policy
+        let tid = || Tid::from_parts(1_797_037_996_638_240, 0);
+        assert!(crate::handle_policy::has_explicit_slur(&tid().to_string()));
+        assert_eq!(record_key(None, tid).ok(), Some(tid().to_string()));
+        assert!(record_key(Some(tid().to_string()), tid).is_err_and(|e| e.error == "InvalidRequest"));
+        assert_eq!(record_key(Some("self".into()), tid).ok().as_deref(), Some("self"));
+    }
 
     /// A stale refusal reruns the whole closure, five tries at most; any
     /// other answer ends it.
