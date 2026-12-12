@@ -41,8 +41,8 @@ a{color:var(--accent);text-underline-offset:3px}
 label{display:block;font-size:13.5px;font-weight:600;margin:16px 0 5px}
 input[type=text],input[type=password],input[type=email]{width:100%;padding:10px 12px;border:1px solid var(--rule);border-radius:5px;background:var(--paper);color:var(--ink);font:inherit;font-size:15px}
 .affix{display:flex;align-items:stretch}
-.affix input{border-radius:5px 0 0 5px;min-width:0}
-.affix span,.affix select{display:flex;align-items:center;padding:0 11px;border:1px solid var(--rule);border-left:0;border-radius:0 5px 5px 0;background:var(--sheet);color:var(--ink2);font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13px;white-space:nowrap}
+.affix input{flex:1 1 0;border-radius:5px 0 0 5px;min-width:0}
+.affix span,.affix select{flex:none;max-width:60%;display:flex;align-items:center;padding:0 11px;border:1px solid var(--rule);border-left:0;border-radius:0 5px 5px 0;background:var(--sheet);color:var(--ink2);font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13px;white-space:nowrap}
 .hint{color:var(--ink2);font-size:12.5px;margin:5px 0 0}
 .alt{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--rule);font-size:14px;color:var(--ink2)}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}

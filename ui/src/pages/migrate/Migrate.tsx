@@ -10,6 +10,7 @@ import { Link, navigate, useSearch } from '../../lib/router'
 import { call, errText, setSession, XrpcError } from '../../lib/xrpc'
 import { CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
 import { useCaptcha } from '../../components/Captcha'
+import { personalDomains } from '../../lib/domains'
 import {
   clearSecrets,
   copyBlobs,
@@ -42,7 +43,7 @@ type Describe = {
   did: string
   availableUserDomains: string[]
   inviteCodeRequired?: boolean
-  vlpds?: { signupCaptcha?: { provider?: string; siteKey?: string } }
+  vlpds?: { groupHandleDomains?: string[]; signupCaptcha?: { provider?: string; siteKey?: string } }
 }
 
 const here = location.host
@@ -809,7 +810,7 @@ function maskEmail(e: string) {
 
 function HandleStep({ saved, describe, update }: { saved: Saved; describe: Describe; update: (p: Partial<Saved>) => void }) {
   const adv = useAdv()
-  const domains = describe.availableUserDomains
+  const domains = personalDomains(describe)
   const [domain, setDomain] = useState(domains[0] ?? '')
   const provided = saved.oldDomains.some((d) => saved.oldHandle.endsWith(d))
   const custom = !provided && !saved.oldHandle.startsWith('did:') && saved.oldHandle !== 'handle.invalid'

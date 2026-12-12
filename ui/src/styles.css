@@ -1222,7 +1222,7 @@ dialog.modal h2 {
   align-items: stretch;
 }
 .affix > input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -1240,7 +1240,7 @@ dialog.modal h2 {
   white-space: nowrap;
 }
 .affix > select {
-  flex: 0 1 auto;
+  flex: none;
   width: auto;
   min-width: 0;
   max-width: 60%;

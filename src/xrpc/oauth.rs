@@ -2471,7 +2471,7 @@ fn signup_page_with(
 ) -> Response {
     let csrf = flow.csrf(app);
     let name = server_name(app);
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let form = ui::SignupForm {
         handle: &v.handle,
@@ -2550,17 +2550,13 @@ fn signup_passkey_binding(device_id: &str, flow_id: &str, did: &str) -> String {
     format!("signup\0{device_id}\0{flow_id}\0{did}")
 }
 
-/// The form's handle: its first label under the chosen domain, or a full
-/// handle under a served one.
-fn signup_handle(app: &App, v: &SignupValues) -> String {
-    match app.handle_domains.under(&v.handle) {
-        Some(_) => v.handle.clone(),
-        None => {
-            let domain = app.handle_domains.served(&v.domain).filter(|d| *d == v.domain);
-            format!("{}.{}", v.handle, domain.as_deref().unwrap_or(app.handle_domains.primary()))
-        }
-    }
+/// The form's handle, under a domain a person may use
+/// ([`crate::handle_domains::HandleDomains::signup_handle`]).
+pub(super) fn signup_handle(app: &App, v: &SignupValues) -> Result<String, &'static str> {
+    app.handle_domains.signup_handle(&app.config.group_handle_domains, &v.handle, &v.domain).ok_or(GROUP_DOMAIN)
 }
+
+pub(super) const GROUP_DOMAIN: &str = "That domain is only for groups. Pick another one for your handle.";
 
 fn pending_values(p: &store::PasskeySignup) -> SignupValues {
     SignupValues {
@@ -2645,8 +2641,12 @@ async fn passkey_signup_start(
         }
         _ => Admission::Invite,
     };
+    let handle = match signup_handle(app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page(app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST),
+    };
     let inp = super::server::CreateAccountIn {
-        handle: signup_handle(app, &v),
+        handle,
         email: Some(v.email.clone()),
         invite_code: Some(v.invite_code.clone()).filter(|c| !c.is_empty()),
         admission,
@@ -2956,7 +2956,10 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         _ => {}
     }
     // the form asks for the first label; a full handle under a served domain is fine too
-    let handle = signup_handle(&app, &v);
+    let handle = match signup_handle(&app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page_with(&app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST, method.is_empty()),
+    };
     if app.config.require_email_confirmation {
         let s = super::pending_signup::Start {
             handle,
@@ -4318,7 +4321,7 @@ pub(super) async fn federated_signup_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let name = server_name(app);
     let render = |device_id: &str, ctx: Option<&ui::Ctx>| {

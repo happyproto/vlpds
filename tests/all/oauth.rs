@@ -1650,6 +1650,40 @@ async fn response_modes_form_post_and_fragment() {
     assert_eq!(r.status, 400, "{}", r.body);
 }
 
+/// `--group-handle-domains`: describeServer still lists the domain and
+/// names it as kept for groups, and the sign-up page doesn't offer it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn sign_up_leaves_out_group_handle_domains() {
+    let s = spawn_with(|c| c.group_handle_domains = vec!["groups.vlpds.test".into()]).await;
+    vlpds::handle_domains::add(&s.app.handle_domains, &s.app.store, "groups.vlpds.test", "test").await.unwrap();
+    vlpds::handle_domains::add(&s.app.handle_domains, &s.app.store, "other.test", "test").await.unwrap();
+    let d = s.get_json("/xrpc/com.atproto.server.describeServer").await;
+    assert_eq!(d["availableUserDomains"], json!([".vlpds.test", ".groups.vlpds.test", ".other.test"]));
+    assert_eq!(d["vlpds"]["groupHandleDomains"], json!([".groups.vlpds.test"]));
+
+    let key = DpopKey::new();
+    let f = Flow::loopback("atproto", &key).with("prompt", "create");
+    let mut b = Browser::default();
+    let ru = f.request_uri(&s, &pkce(), "g1").await;
+    let (st, _, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200);
+    assert!(html.contains(">.vlpds.test<") && html.contains(">.other.test<"), "{html}");
+    assert!(!html.contains("groups.vlpds.test"), "{html}");
+
+    // a reserved domain posted anyway: the form again, with the error
+    let csrf = csrf_of(&html);
+    let mut form = sign_up_form(&ru, &csrf, "grouphopeful", "gh@example.com", None);
+    form.push(("domain", "groups.vlpds.test"));
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &form).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("only for groups"), "{html}");
+    let csrf = csrf_of(&html);
+    let form = sign_up_form(&ru, &csrf, "grouphopeful.groups.vlpds.test", "gh@example.com", None);
+    let (st, _, html) = b.post(&s, "/oauth/authorize/sign-up", &form).await;
+    assert_eq!(st, 400, "{html}");
+    assert!(html.contains("only for groups"), "{html}");
+}
+
 /// prompt=create: the sign-up page. Creating an account there signs it in
 /// on the device and continues to consent; the two pages link to each
 /// other; form errors keep the values entered.

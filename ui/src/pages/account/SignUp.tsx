@@ -2,7 +2,7 @@ import { useMemo, useState, type FormEvent } from 'react'
 import { useCaptcha } from '../../components/Captcha'
 import { BrandFooter, DomainAffix, ErrorNotice, Field, Notice, Spinner, Topbar } from '../../components/ui'
 import { serverName } from '../../lib/brand'
-import { domainOf } from '../../lib/domains'
+import { domainOf, personalDomains } from '../../lib/domains'
 import { safeNext } from '../../lib/groups'
 import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
@@ -13,7 +13,12 @@ import { markSignedIn } from './RecoveryKeys'
 type Describe = {
   availableUserDomains: string[]
   inviteCodeRequired?: boolean
-  vlpds?: { signupEmailConfirmation?: boolean; groups?: boolean; signupCaptcha?: { provider?: string; siteKey?: string } }
+  vlpds?: {
+    signupEmailConfirmation?: boolean
+    groups?: boolean
+    groupHandleDomains?: string[]
+    signupCaptcha?: { provider?: string; siteKey?: string }
+  }
 }
 
 /** A sign-up waiting for its email (vlpds.account.startSignup), kept for a
@@ -71,7 +76,7 @@ export function SignUp() {
     savePending(p)
     setPendingState(p)
   }
-  const domains = d.data?.availableUserDomains ?? []
+  const domains = personalDomains(d.data)
   // ?domain=at.example.org: an operator's sign-up link for one of the domains
   const linked = `.${(q.get('domain') ?? '').trim().toLowerCase().replace(/^[@.]+/, '')}`
   const domain = picked ?? (domains.includes(linked) ? linked : (domains[0] ?? ''))
