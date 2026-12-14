@@ -478,6 +478,9 @@ async fn update_handle(
     }
     let handle = inp.handle.trim().to_ascii_lowercase();
     if handle != acct.handle {
+        if !crate::groups::is_group(&acct) {
+            super::server::ensure_personal_handle(&app, &handle)?;
+        }
         // the slow part (external .well-known proof) runs before the op
         check_new_handle(&app, &handle, &did).await?;
     }

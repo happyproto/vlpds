@@ -997,6 +997,16 @@ pub(super) fn ensure_no_slur(handle: &str) -> XResult<()> {
     Ok(())
 }
 
+/// Refuses a person's handle under a group handle domain.
+pub(super) fn ensure_personal_handle(app: &App, handle: &str) -> XResult<()> {
+    match app.handle_domains.under(handle) {
+        Some((_, d)) if !app.handle_domains.personal(&app.config.group_handle_domains).contains(&d) => {
+            Err(XrpcError::bad("UnsupportedDomain", super::oauth::GROUP_DOMAIN))
+        }
+        _ => Ok(()),
+    }
+}
+
 /// The reference's ensureHandleServiceConstraints.
 pub(super) fn ensure_service_handle(app: &App, handle: &str, allow_reserved: bool) -> XResult<()> {
     let Some((front, _)) = app.handle_domains.under(handle) else {
@@ -1757,6 +1767,9 @@ async fn create_account_checked(
     };
     let handle = normalize_handle(&inp.handle)?;
     ensure_no_slur(&handle)?;
+    if inp.group.is_none() {
+        ensure_personal_handle(app, &handle)?;
+    }
 
     let recovery_key = inp.recovery_key.as_deref().filter(|k| !k.is_empty());
     if let (Some(k), Some(_)) = (recovery_key, &app.plc) {
@@ -3256,6 +3269,9 @@ pub(super) async fn precheck_signup(app: &App, inp: &CreateAccountIn) -> XResult
     }
     let handle = normalize_handle(&inp.handle)?;
     ensure_no_slur(&handle)?;
+    if inp.group.is_none() {
+        ensure_personal_handle(app, &handle)?;
+    }
     ensure_service_handle(app, &handle, false)?;
     if !handle_available(app, &handle).await? {
         return Err(XrpcError::bad("HandleNotAvailable", format!("Handle already taken: {handle}")));
