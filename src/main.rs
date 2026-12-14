@@ -865,8 +865,8 @@ struct Args {
     /// serve the org.atgrp.* methods for them. Needs --spaces.
     #[arg(long, env = "VLPDS_GROUPS", requires = "spaces")]
     groups: bool,
-    /// Handle domains for group accounts only (comma-separated): the sign-up
-    /// and move-in pages don't offer them for a person's handle.
+    /// Handle domains for group accounts only (comma-separated): a person's
+    /// handle can't be under them.
     #[arg(long, env = "VLPDS_GROUP_HANDLE_DOMAINS", value_delimiter = ',')]
     group_handle_domains: Vec<String>,
     /// Most records one account's repo in one space may hold (--spaces).

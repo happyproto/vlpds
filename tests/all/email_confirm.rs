@@ -627,6 +627,18 @@ async fn the_account_page_signs_up_through_the_api() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_handle_domain_is_refused_for_a_sign_up() {
+    let plc = MockPlc::start().await;
+    let s = srv(&plc, |c| c.group_handle_domains = vec!["groups.vlpds.test".into()]).await;
+    vlpds::handle_domains::add(&s.app.handle_domains, &s.app.store, "groups.vlpds.test", "test").await.unwrap();
+    let label = fresh("eg");
+    let body = json!({"handle": format!("{label}.groups.vlpds.test"), "email": format!("{label}@example.com"), "password": PASSWORD});
+    let (st, out) = xrpc(&s, "vlpds.account.startSignup", body).await;
+    assert_eq!((st, &out["error"]), (400, &json!("UnsupportedDomain")), "{out}");
+    assert!(dev_mail(&s, &format!("{label}@example.com")).await.is_empty());
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn a_refused_mail_keeps_the_sign_up() {
     let plc = MockPlc::start().await;
     // the provider's quota is spent: every account mail is refused
