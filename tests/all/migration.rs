@@ -231,6 +231,40 @@ async fn import_of_another_dids_repo_is_accepted_like_the_reference() {
 /// its CSP lets it connect out (plain http only on a dev server); the rest of
 /// the UI stays same-origin.
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn moving_in_keeps_off_group_handle_domains() {
+    let (plc, docs) = stub_plc().await;
+    let old = pds(&plc, "did:web:old-pds.test").await;
+    let plc2 = plc.clone();
+    let new = TestServer::spawn_with(move |c| {
+        c.plc_url = plc2;
+        c.service_did = "did:web:new-pds.test".into();
+        c.group_handle_domains = vec!["groups.vlpds.test".into()];
+    })
+    .await;
+    vlpds::handle_domains::add(&new.app.handle_domains, &new.app.store, "groups.vlpds.test", "test").await.unwrap();
+    let new_did = new.pds_did().await;
+    let alice = old.create_account("gmig").await;
+    let doc = old.xrpc.get("com.atproto.identity.resolveDid", &[("did", &alice.did)], &Auth::None).await.ok()["didDoc"]
+        .clone();
+    docs.lock().unwrap().insert(alice.did.clone(), doc);
+
+    let email = format!("{}@example.com", unique_name("gmig"));
+    let mut body = json!({
+        "handle": format!("{}.groups.vlpds.test", unique_name("gmig")),
+        "email": email,
+        "password": PASSWORD,
+        "did": alice.did,
+    });
+    let token = service_auth(&old, &alice, &new_did, "com.atproto.server.createAccount").await;
+    let r = new.xrpc.post("com.atproto.server.createAccount", &body, &Auth::Bearer(token)).await;
+    r.err(400, "UnsupportedDomain");
+    body["handle"] = json!(format!("{}.{HANDLE_DOMAIN}", unique_name("gmig")));
+    let token = service_auth(&old, &alice, &new_did, "com.atproto.server.createAccount").await;
+    let created = new.xrpc.post("com.atproto.server.createAccount", &body, &Auth::Bearer(token)).await.ok();
+    assert_eq!(created["did"], json!(alice.did));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn migrate_page_may_connect_to_other_servers() {
     let s = TestServer::spawn().await;
     let csp = |path: &'static str| {
