@@ -356,10 +356,13 @@ async fn create_group(State(app): AppState, Auth(creds): Auth, Json(inp): Json<C
     active_person(&app, &me).await?;
     crate::ratelimit::check_ip(&[&crate::ratelimit::CREATE_ACCOUNT], 1)?;
     let typed = inp.handle.trim().trim_start_matches('@').to_ascii_lowercase();
+    let handle = app.handle_domains.qualify(&typed);
+    super::groups::check_handle(&app, &handle).await?;
+    super::groups::check_founder_limit(&me)?;
     let (did, handle) = super::groups::create_group(
         &app,
         super::groups::NewGroup {
-            handle: app.handle_domains.qualify(&typed),
+            handle,
             founder: me,
             display_name: inp.display_name,
             description: inp.description,

@@ -198,11 +198,13 @@ lazy!(RETENTION_DEAD_LOGS: IntGaugeVec = register_int_gauge_vec!("vlpds_retentio
 
 lazy!(SIGNUPS: IntCounterVec = register_int_counter_vec!("vlpds_signups_total", "Sign-up attempts (createAccount, the OAuth sign-up form) by result: created, or refused for invite (missing or unusable invite code), email_policy (unsupported or disposable address), handle_policy (reserved or inappropriate handle), taken (handle or email already in use), invalid (other bad input), error (server-side failure)", &["result"]));
 lazy!(PENDING_SIGNUPS: IntCounterVec = register_int_counter_vec!("vlpds_pending_signups_total", "Sign-ups waiting for their email (--require-email-confirmation) by event: started, confirmed (the account was created), failed (its creation was refused), mail_refused (a code mail over a mail budget), locked (too many wrong codes), expired, cancelled, replaced (the same browser signed up again), error", &["event"]));
+lazy!(SIGNUP_CAPTCHAS: IntCounterVec = register_int_counter_vec!("vlpds_signup_captchas_total", "CAPTCHA tokens checked for a sign-up (--signup-captcha) by result: passed, missing (no token), failed (spent, not the widget's, or solved on a hostname not in --captcha-hostnames), unavailable (the provider couldn't be reached or refused the server's settings; the sign-up was refused)", &["result"]));
+lazy!(SIGNUP_CLUSTER_BUDGET_ERRORS: IntCounter = register_int_counter!("vlpds_signup_cluster_budget_errors_total", "CAPTCHA sign-ups let through without spending signup-cluster-hour and signup-cluster-day because their bucket objects couldn't be read or written"));
 lazy!(ACCOUNT_EVENTS: IntCounterVec = register_int_counter_vec!("vlpds_account_events_total", "Account lifecycle events: created (sign-ups and migrations in; not vlpds.admin.bulkCreate), deleted, deactivated, reactivated", &["event"]));
 lazy!(ACCOUNT_DELETIONS: IntCounterVec = register_int_counter_vec!("vlpds_account_deletions_total", "Accounts deleted, by reason: user (deleteAccount with an emailed token), admin (com.atproto.admin.deleteAccount), delete_after (the sweep, once a deactivated account's deleteAfter passed)", &["reason"]));
 lazy!(SCHEDULED_DELETION_PASSES: IntCounterVec = register_int_counter_vec!("vlpds_scheduled_deletion_passes_total", "Scheduled-deletion sweeps (deactivated accounts whose deleteAfter passed; every node, every 10 min, over its own shards) by result: ok, or error (a shard's scan or an account's deletion failed)", &["result"]));
 lazy!(SCHEDULED_DELETION_PASS_SECONDS: Histogram = register_histogram!("vlpds_scheduled_deletion_pass_seconds", "One scheduled-deletion sweep, ok or failed", exponential_buckets(0.01, 2.0, 14).unwrap()));
-lazy!(SCHEDULED_DELETION_ACCOUNTS: IntCounterVec = register_int_counter_vec!("vlpds_scheduled_deletion_accounts_total", "Accounts the scheduled-deletion sweep acted on, by result: deleted, finished (a deletion that had stopped partway, completed), raced (reactivated as the sweep deleted it; kept), failed (retried next sweep)", &["result"]));
+lazy!(SCHEDULED_DELETION_ACCOUNTS: IntCounterVec = register_int_counter_vec!("vlpds_scheduled_deletion_accounts_total", "Accounts the scheduled-deletion sweep acted on, by result: deleted, finished (a deletion that had stopped partway, completed), raced (reactivated as the sweep deleted it; kept), failed (retried next sweep), unconfirmed (an account moved in on a CAPTCHA that never confirmed its email, the move cancelled; also counted as deleted)", &["result"]));
 lazy!(SCHEDULED_DELETION_STATE: IntGaugeVec = register_int_gauge_vec!("vlpds_scheduled_deletion_accounts", "Accounts with a deleteAfter on this node's shards as of its last sweep, by state: scheduled (all of them), held (due but taken down or suspended: never deleted while so), deferred (left for the next sweep by its per-pass cap); sum over nodes", &["state"]));
 lazy!(OAUTH_CONSENTS: IntCounterVec = register_int_counter_vec!("vlpds_oauth_consents_total", "OAuth consent page answers by result: full (every requested scope granted), narrowed (the user unticked some), denied (the user refused), refused (a required scope was unticked: access_denied)", &["result"]));
 lazy!(SCOPE_REJECTIONS: IntCounterVec = register_int_counter_vec!("vlpds_scope_rejections_total", "Requests refused 403 ScopeMissingError, by credential (oauth: an OAuth token; app_password: a scoped app password) and the missing scope's kind (repo, rpc, blob, account, identity)", &["credential", "kind"]));
@@ -448,6 +450,7 @@ pub fn login(method: &str, result: &str) {
 
 static UNLABELLED_COUNTERS: &[&LazyLock<IntCounter>] = &[
     &HTTP_SERVER_CONNECTIONS,
+    &SIGNUP_CLUSTER_BUDGET_ERRORS,
     &HTTP_SERVER_ACCEPT_ERRORS,
     &RATE_LIMITED,
     &WRITES_SHED,
@@ -541,6 +544,7 @@ static LABELLED_COUNTERS: &[(&LazyLock<IntCounterVec>, &[&str])] = &[
         &PENDING_SIGNUPS,
         &["started", "confirmed", "failed", "mail_refused", "locked", "expired", "cancelled", "replaced", "error"],
     ),
+    (&SIGNUP_CAPTCHAS, &["passed", "missing", "failed", "unavailable"]),
     (&ACCOUNT_EVENTS, &["created", "deleted", "deactivated", "reactivated"]),
     (&ACCOUNT_DELETIONS, &["user", "admin", "delete_after"]),
     (&OAUTH_CONSENTS, &["full", "narrowed", "denied", "refused"]),
@@ -594,7 +598,7 @@ pub fn init_scheduled_deletion_counters() {
     for r in ["ok", "error"] {
         SCHEDULED_DELETION_PASSES.with_label_values(&[r]);
     }
-    for r in ["deleted", "finished", "raced", "failed"] {
+    for r in ["deleted", "finished", "raced", "failed", "unconfirmed"] {
         SCHEDULED_DELETION_ACCOUNTS.with_label_values(&[r]);
     }
     LazyLock::force(&SCHEDULED_DELETION_PASS_SECONDS);

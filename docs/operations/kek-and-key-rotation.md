@@ -363,6 +363,10 @@ Runbook: "Operator recovery key".
 the head, like the reference's rotate-keys script.
 Relays see commits signed with the old key, then `#identity` and `#sync`, then commits signed with the new key.
 
+A did:web account moving in from another PDS can keep the key its document already names: admin
+`vlpds.admin.importSigningKey {did, privateKey}` (64 hex chars) rotates to that key the same way, with no directory
+step. Import it before `importRepo`, so the imported repo is signed with it. The audit entry has the public key only.
+
 A rotation interrupted between Begin and Finish (a directory or KMS outage, a crash, a shard move) stays pending with
 the repo's writes fenced. Nothing sweeps for these, so re-run the same command. You can also let the first refused
 write finish it in the background (one attempt per second per account). It's abandoned only if the directory

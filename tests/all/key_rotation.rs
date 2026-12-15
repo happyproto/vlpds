@@ -395,3 +395,41 @@ async fn crash_after_begin_is_finished_by_a_write() {
 async fn crash_after_plc_update_is_finished_by_a_write() {
     crash_mid_rotation("plc_updated", FinishBy::Write).await;
 }
+
+async fn import_key(s: &TestServer, did: &str, private_key: &str, auth: &Auth) -> Resp {
+    s.xrpc.post("vlpds.admin.importSigningKey", &json!({"did": did, "privateKey": private_key}), auth).await
+}
+
+/// An account moving in keeps the key its DID document names: the imported
+/// key becomes the account's and the head is re-signed with it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn imported_key_resigns_the_repo() {
+    let s = TestServer::spawn().await;
+    let a = s.create_account("imp").await;
+    s.post(&a, "before").await;
+    let key = Keypair::generate();
+    let hex = hex::encode(&*key.to_bytes());
+
+    let r = import_key(&s, &a.did, &hex, &Auth::Admin).await.ok();
+    assert_eq!(r["signingKey"], key.did_key());
+    assert_eq!(local_key(&s, &a.did).await, key.did_key());
+    let repo = s.get_repo(&a.did).await;
+    repo.commit().verify(&key_of(&key.did_key())).expect("repo re-signed with the imported key");
+    assert_eq!(repo.entries().len(), 1);
+    assert_eq!(create(&s, &a, "after").await.status, 200);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn import_refuses_bad_keys_and_non_admins() {
+    let s = TestServer::spawn().await;
+    let a = s.create_account("impbad").await;
+    let before = local_key(&s, &a.did).await;
+    let hex = hex::encode(&*Keypair::generate().to_bytes());
+
+    for bad in ["", "zz", &hex[..62], format!("{hex}00").as_str(), "0".repeat(64).as_str()] {
+        assert_eq!(import_key(&s, &a.did, bad, &Auth::Admin).await.status, 400, "{bad:?}");
+    }
+    assert_eq!(import_key(&s, "did:plc:aaaaaaaaaaaaaaaaaaaaaaaa", &hex, &Auth::Admin).await.status, 400);
+    assert_eq!(import_key(&s, &a.did, &hex, &a.auth()).await.status, 401);
+    assert_eq!(local_key(&s, &a.did).await, before);
+}

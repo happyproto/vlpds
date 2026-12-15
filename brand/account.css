@@ -1,0 +1,1004 @@
+/* HappyProto theme for vlPDS's account app, sign-up and /migrate: HappyUI's
+ * components (happyproto/design-system) over vlPDS's own classes. HappyUI's
+ * fonts and --hv-* tokens come from oauth.css, which precedes this file in
+ * the --brand-css-file. Every rule sits under [id=root] so the OAuth pages
+ * are untouched, and outranks styles.css, which loads after it. */
+
+/* ---- vlPDS's names mapped onto HappyUI's tokens ------------------------- */
+
+html:root:has([id="root"]) {
+  --paper: var(--hv-bg);
+  --sheet: var(--hv-surface);
+  --sunk: var(--hv-well);
+  --ink: var(--hv-fg);
+  --ink2: var(--hv-muted);
+  --ink3: var(--hv-muted);
+  --rule: var(--hv-divider);
+  --rule2: var(--hv-divider);
+  --accent: var(--hv-accent);
+  --accent-ink: var(--hv-accent-fg);
+  --accent-wash: var(--hv-accent-surface);
+  --amber: var(--hv-warning-text);
+  --amber-wash: var(--hv-warning-surface);
+  --danger: var(--hv-danger-text);
+  --danger-wash: var(--hv-danger-surface);
+  --ok: var(--hv-success-text);
+  --focus: var(--hv-focus);
+  --sans: var(--hv-font-sans);
+  --mono: var(--hv-font-mono);
+}
+html:root:has([id="root"])[data-theme="light"] {
+  --accent-ink: var(--hv-accent-surface-fg);
+  --accent-wash: var(--hv-well);
+}
+@media (prefers-color-scheme: light) {
+  html:root:has([id="root"]):not([data-theme="dark"]) {
+    --accent-ink: var(--hv-accent-surface-fg);
+    --accent-wash: var(--hv-well);
+  }
+}
+
+/* ---- Base ------------------------------------------------------------ */
+
+html body:has(> [id="root"]) {
+  background: var(--hv-bg);
+  color: var(--hv-fg);
+  font: 14px/1.4 var(--hv-font-sans);
+  font-feature-settings: normal;
+}
+html [id="root"] ::selection {
+  background: var(--hv-accent-surface);
+  color: var(--hv-accent-surface-fg);
+}
+html [id="root"] a {
+  color: var(--hv-accent);
+  text-decoration: none;
+}
+html [id="root"] a:hover {
+  text-decoration: underline;
+}
+html [id="root"] :focus-visible {
+  outline: 2px solid var(--hv-focus);
+  outline-offset: 2px;
+  border-radius: var(--hv-radius-nav);
+}
+html [id="root"] h1,
+html [id="root"] h2,
+html [id="root"] h3 {
+  font-weight: 400;
+  letter-spacing: -0.02em;
+}
+html [id="root"] h1 {
+  font-size: 28px;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+html [id="root"] h2 {
+  font-size: 16px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+html [id="root"] h3 {
+  font-size: 14px;
+  font-weight: 500;
+  letter-spacing: 0;
+}
+html [id="root"] code,
+html [id="root"] .mono {
+  font-family: var(--hv-font-mono);
+  font-size: 0.86em;
+}
+html [id="root"] .muted {
+  color: var(--hv-muted);
+}
+html [id="root"] .small {
+  font-size: 12px;
+}
+html [id="root"] p {
+  text-wrap: pretty;
+}
+
+/* ---- Chrome: the dashboard's top bar, without vlPDS's label and source link */
+
+html [id="root"] .topbar {
+  height: 57px;
+  gap: 12px;
+  padding: 0 20px;
+  background: var(--hv-chrome);
+  border-bottom: 1px solid var(--hv-divider);
+}
+html [id="root"] .wordmark {
+  gap: 8px;
+  font-size: 16px;
+  font-weight: 700;
+  letter-spacing: -0.01em;
+  color: var(--hv-fg);
+  text-decoration: none;
+}
+html [id="root"] .wordmark img.logo {
+  height: 24px;
+}
+html [id="root"] .wordmark .where,
+html [id="root"] .topbar .gh,
+html [id="root"] .strata {
+  display: none;
+}
+html [id="root"] .seg {
+  gap: 2px;
+  padding: 2px;
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-well);
+}
+html [id="root"] .seg button {
+  padding: 6px 8px;
+  border-radius: var(--hv-radius-nav);
+  color: var(--hv-muted);
+}
+html [id="root"] .seg button:hover {
+  color: var(--hv-fg);
+}
+html [id="root"] .seg button[aria-pressed="true"] {
+  background: var(--hv-surface);
+  color: var(--hv-fg);
+  box-shadow: none;
+}
+html [id="root"] .seg button svg {
+  width: 13px;
+  height: 13px;
+}
+html [id="root"] .brand-links {
+  gap: 8px 20px;
+  margin: 40px 0 8px;
+  font-size: 12px;
+}
+html [id="root"] .brand-links a {
+  color: var(--hv-muted);
+}
+
+/* ---- Buttons (HappyUI hv-button) -------------------------------------- */
+
+html [id="root"] .btn {
+  gap: 10px;
+  min-height: var(--hv-control-h);
+  padding: 0 12px;
+  border: 1px solid var(--hv-raised);
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-raised);
+  color: var(--hv-muted);
+  font-family: var(--hv-font-sans);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 14px;
+  text-decoration: none;
+  transition: background var(--hv-duration), border-color var(--hv-duration), color var(--hv-duration);
+}
+html [id="root"] .btn:hover:not(:disabled) {
+  background: var(--hv-surface);
+  border-color: var(--hv-border);
+  color: var(--hv-fg);
+  text-decoration: none;
+}
+html [id="root"] .btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+html [id="root"] .btn.primary {
+  background: var(--hv-accent-surface);
+  border-color: var(--hv-accent-surface);
+  color: var(--hv-accent-surface-fg);
+}
+html [id="root"] .btn.primary:hover:not(:disabled) {
+  filter: none;
+  background: var(--hv-accent-fill);
+  border-color: var(--hv-accent-fill);
+  color: var(--hv-accent-fg);
+}
+html [id="root"] .btn.danger {
+  border-color: var(--hv-danger);
+  color: var(--hv-danger-text);
+}
+html [id="root"] .btn.danger:hover:not(:disabled),
+html [id="root"] .btn.danger.solid {
+  background: var(--hv-danger);
+  border-color: var(--hv-danger);
+  color: var(--hv-raised);
+}
+html [id="root"] .btn.quiet {
+  min-height: var(--hv-control-h-sm);
+  padding: 0 8px;
+  border-color: transparent;
+  background: transparent;
+}
+html [id="root"] .btn.quiet:hover:not(:disabled) {
+  border-color: transparent;
+  background: var(--hv-raised);
+}
+html [id="root"] .btn.sm {
+  min-height: var(--hv-control-h-sm);
+  padding: 0 10px;
+  font-size: 12px;
+}
+html [id="root"] .btn svg {
+  width: 12px;
+  height: 12px;
+}
+html [id="root"] .btn .spinner {
+  width: 12px;
+  height: 12px;
+}
+
+/* ---- Fields (HappyUI hv-field, hv-input, the gate's labels) ------------ */
+
+html [id="root"] .field {
+  margin: 0 0 12px;
+}
+html [id="root"] .field .label,
+html [id="root"] .add-row > label .label {
+  margin-bottom: 8px;
+  font-family: var(--hv-font-mono);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--hv-fg);
+}
+html [id="root"] .field .hint,
+html [id="root"] .add-row > .hint {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--hv-muted);
+}
+html [id="root"] input[type="text"],
+html [id="root"] input[type="password"],
+html [id="root"] input[type="email"],
+html [id="root"] input[type="search"],
+html [id="root"] input[type="number"],
+html [id="root"] input[type="url"],
+html [id="root"] input[type="datetime-local"],
+html [id="root"] select,
+html [id="root"] textarea {
+  min-height: var(--hv-control-h);
+  padding: 8px 12px;
+  border: 1px solid var(--hv-input-border);
+  border-radius: var(--hv-radius);
+  background: var(--hv-bg);
+  color: var(--hv-fg);
+  font-family: var(--hv-font-mono);
+  font-size: 14px;
+  line-height: 20px;
+}
+html [id="root"] .panel input[type="text"],
+html [id="root"] .panel input[type="password"],
+html [id="root"] .panel input[type="email"],
+html [id="root"] .panel input[type="number"],
+html [id="root"] .panel select,
+html [id="root"] .panel textarea {
+  background: var(--hv-bg);
+}
+html [id="root"] textarea {
+  font-size: 12px;
+}
+html [id="root"] input::placeholder,
+html [id="root"] textarea::placeholder {
+  color: var(--hv-muted);
+  opacity: 1;
+}
+html [id="root"] input:focus-visible,
+html [id="root"] select:focus-visible,
+html [id="root"] textarea:focus-visible {
+  outline: 2px solid var(--hv-focus);
+  outline-offset: 0;
+  border-color: var(--hv-input-border);
+}
+html [id="root"] input.code {
+  max-width: none;
+  font-size: 20px;
+  letter-spacing: 0.3em;
+  text-align: left;
+}
+html [id="root"] input[type="checkbox"],
+html [id="root"] input[type="radio"] {
+  accent-color: var(--hv-accent);
+}
+html [id="root"] .check {
+  gap: 8px;
+  font-size: 14px;
+}
+html [id="root"] .affix {
+  border: 1px solid var(--hv-input-border);
+  border-radius: var(--hv-radius);
+  background: var(--hv-bg);
+}
+html [id="root"] .affix:focus-within {
+  outline: 2px solid var(--hv-focus);
+}
+html [id="root"] .affix > input,
+html [id="root"] .affix > span,
+html [id="root"] .affix > select {
+  border: 0;
+  border-radius: var(--hv-radius);
+  background: transparent;
+  font-family: var(--hv-font-mono);
+  font-size: 14px;
+}
+html [id="root"] .affix > input:focus-visible,
+html [id="root"] .affix > select:focus-visible {
+  outline: 0;
+}
+html [id="root"] .affix > span,
+html [id="root"] .affix > select {
+  color: var(--hv-muted);
+}
+
+/* ---- Notices, status and badges ----------------------------------------- */
+
+html [id="root"] .notice {
+  gap: 10px;
+  margin: 0 0 12px;
+  padding: 2px 0 2px 10px;
+  border: 0;
+  border-left: 2px solid var(--hv-divider);
+  border-radius: 0;
+  background: transparent;
+  font-family: var(--hv-font-mono);
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--hv-fg);
+}
+html [id="root"] .notice svg {
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  color: var(--hv-muted);
+}
+html [id="root"] .notice.err {
+  border-left-color: var(--hv-danger);
+  background: transparent;
+}
+html [id="root"] .notice.err svg {
+  color: var(--hv-danger-text);
+}
+html [id="root"] .notice.warn {
+  border-left-color: var(--hv-warning);
+  background: transparent;
+}
+html [id="root"] .notice.warn svg {
+  color: var(--hv-warning-text);
+}
+html [id="root"] .notice.ok {
+  border-left-color: var(--hv-success);
+  background: transparent;
+}
+html [id="root"] .notice.ok svg {
+  color: var(--hv-success-text);
+}
+html [id="root"] .notice b,
+html [id="root"] .notice strong {
+  font-weight: 700;
+}
+html [id="root"] .status {
+  gap: 6px;
+  padding: 0 10px;
+  border-radius: var(--hv-radius-pill);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 20px;
+  background: var(--hv-badge);
+  color: var(--hv-badge-fg);
+}
+html [id="root"] .status::before {
+  display: none;
+}
+html [id="root"] .status.ok {
+  background: var(--hv-success-surface);
+  color: var(--hv-success-text);
+}
+html [id="root"] .status.warn {
+  background: var(--hv-warning-surface);
+  color: var(--hv-warning-text);
+}
+html [id="root"] .status.bad {
+  background: var(--hv-danger-surface);
+  color: var(--hv-danger-text);
+}
+html [id="root"] .status.idle {
+  background: var(--hv-raised);
+  color: var(--hv-muted);
+}
+html [id="root"] .pill,
+html [id="root"] .perm-chip {
+  border: 0;
+  border-radius: var(--hv-radius-pill);
+  background: var(--hv-raised);
+  color: var(--hv-fg);
+  font-size: 12px;
+  font-weight: 400;
+}
+html [id="root"] .pill.accent {
+  background: var(--hv-accent-surface);
+  color: var(--hv-accent-surface-fg);
+}
+html [id="root"] .pill.danger,
+html [id="root"] .perm-chip.t1 {
+  background: var(--hv-danger-surface);
+  color: var(--hv-danger-text);
+}
+html [id="root"] .pill.amber {
+  background: var(--hv-warning-surface);
+  color: var(--hv-warning-text);
+}
+html [id="root"] .perm-dot.t1 {
+  background: var(--hv-danger-text);
+}
+html [id="root"] .perm-dot.t2 {
+  background: var(--hv-warning-text);
+}
+html [id="root"] .perm-tag.t1 {
+  background: var(--hv-danger-surface);
+  color: var(--hv-danger-text);
+}
+html [id="root"] .perm-tag.t2 {
+  background: var(--hv-warning-surface);
+  color: var(--hv-warning-text);
+}
+html [id="root"] .spinner {
+  border-color: var(--hv-divider);
+  border-top-color: var(--hv-accent);
+}
+html [id="root"] .empty {
+  color: var(--hv-muted);
+}
+html [id="root"] .empty strong {
+  font-weight: 500;
+  color: var(--hv-fg);
+}
+
+/* ---- Panels, lists and tables (the dashboard's cards and settings rows) -- */
+
+html [id="root"] .panel {
+  margin: 0 0 20px;
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+}
+html [id="root"] .panel > header {
+  padding: 20px 20px 0;
+}
+html [id="root"] .panel > header h2 {
+  font-size: 16px;
+  font-weight: 500;
+}
+html [id="root"] .panel > header p {
+  margin-top: 6px;
+  font-size: 12px;
+  line-height: 16px;
+  color: var(--hv-muted);
+}
+html [id="root"] .panel > .body {
+  padding: 16px 20px 20px;
+}
+html [id="root"] .panel > .body.flush {
+  padding: 12px 0 8px;
+}
+html [id="root"] .panel.danger {
+  box-shadow: inset 0 0 0 1px var(--hv-danger);
+}
+html [id="root"] .panel-foot {
+  border-top-color: var(--hv-divider);
+}
+html [id="root"] .dl dt,
+html [id="root"] .dl dd {
+  border-top-color: var(--hv-divider);
+}
+html [id="root"] .dl dt {
+  font-family: var(--hv-font-mono);
+  font-size: 12px;
+  color: var(--hv-muted);
+}
+html [id="root"] table.data {
+  font-size: 14px;
+}
+html [id="root"] table.data th {
+  padding: 8px 12px;
+  border-bottom: 0;
+  font-size: 10px;
+  font-weight: 400;
+  line-height: 14px;
+  color: var(--hv-muted);
+  text-transform: lowercase;
+}
+html [id="root"] table.data td {
+  padding: 10px 12px;
+  border-bottom: 0;
+  vertical-align: middle;
+}
+html [id="root"] table.data tbody tr:nth-child(odd) > td {
+  background: var(--hv-well);
+}
+html [id="root"] table.data tbody tr.link:hover > td {
+  background: var(--hv-raised);
+}
+html [id="root"] .tiles {
+  gap: 1px;
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-divider);
+}
+html [id="root"] .tile {
+  margin: 0;
+  border: 0;
+  background: var(--hv-surface);
+  padding: 16px 20px;
+}
+html [id="root"] .tile .v {
+  font-size: 24px;
+  font-weight: 400;
+}
+html [id="root"] .tile .k {
+  font-family: var(--hv-font-mono);
+  font-size: 10px;
+  color: var(--hv-muted);
+}
+html [id="root"] .copy button,
+html [id="root"] .copyval {
+  color: var(--hv-muted);
+}
+html [id="root"] .ap-choice,
+html [id="root"] .mig-choice {
+  border-color: var(--hv-divider);
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+}
+html [id="root"] .ap-choice:has(input[type="radio"]:checked),
+html [id="root"] .mig-choice:has(input[type="radio"]:checked) {
+  border-color: var(--hv-accent);
+  background: var(--hv-surface);
+}
+html [id="root"] .mig-choice.solo {
+  background: transparent;
+}
+html [id="root"] .app-card,
+html [id="root"] .collections li a {
+  border-color: var(--hv-divider);
+}
+html [id="root"] details > summary {
+  color: var(--hv-muted);
+}
+html [id="root"] dialog.modal {
+  border: 1px solid var(--hv-border);
+  border-radius: var(--hv-radius);
+  background: var(--hv-surface);
+  color: var(--hv-fg);
+  box-shadow: var(--hv-shadow-pop);
+}
+html [id="root"] dialog.modal::backdrop {
+  background: rgb(0 0 0 / 0.5);
+}
+
+/* ---- /account: the dashboard's chrome, a 200px sidebar beside the page --- */
+
+html [id="root"] .app {
+  max-width: none;
+  margin: 0;
+  grid-template-columns: 200px minmax(0, 1fr);
+  background: linear-gradient(to right, var(--hv-chrome) 200px, var(--hv-divider) 200px 201px, transparent 201px);
+}
+html [id="root"] .sidenav {
+  top: 57px;
+  padding: 20px 8px;
+}
+html [id="root"] .sidenav .who {
+  padding: 0 10px 16px;
+  margin: 0 0 12px;
+  border-bottom: 1px solid var(--hv-divider);
+}
+html [id="root"] .sidenav .who strong {
+  font-size: 14px;
+  font-weight: 500;
+}
+html [id="root"] .sidenav .who .mono {
+  font-size: 10px;
+  color: var(--hv-muted);
+}
+html [id="root"] .sidenav nav {
+  gap: 2px;
+}
+html [id="root"] .sidenav nav a,
+html [id="root"] .sidenav nav a[aria-current="page"] {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--hv-radius-nav);
+  color: var(--hv-muted);
+  font-size: 14px;
+  font-weight: 400;
+  line-height: 20px;
+  text-decoration: none;
+}
+html [id="root"] .sidenav nav a:hover {
+  background: transparent;
+  color: var(--hv-fg);
+}
+html [id="root"] .sidenav nav a[aria-current="page"] {
+  background: var(--hv-accent-surface);
+  color: var(--hv-accent-surface-fg);
+}
+html [id="root"] .sidenav nav a.danger-link {
+  margin-top: 12px;
+  color: var(--hv-danger-text);
+}
+html [id="root"] .sidenav nav a.danger-link[aria-current="page"] {
+  background: var(--hv-danger-surface);
+}
+html [id="root"] .sidenav nav a[href="/account/groups"] {
+  display: none;
+}
+html [id="root"] .content {
+  max-width: 900px;
+  padding: 50px 50px 64px;
+}
+html [id="root"] .pagehead {
+  margin-bottom: 32px;
+}
+html [id="root"] .pagehead h1 {
+  font-size: 28px;
+  color: var(--hv-accent);
+}
+html [id="root"] .pagehead p {
+  margin-top: 8px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--hv-muted);
+}
+html [id="root"] .crumbs,
+html [id="root"] .crumbs a {
+  font-size: 12px;
+  color: var(--hv-muted);
+}
+@media (max-width: 760px) {
+  html [id="root"] .app {
+    grid-template-columns: minmax(0, 1fr);
+    background: none;
+  }
+  html [id="root"] .sidenav {
+    top: auto;
+    padding: 8px 0;
+    border-bottom: 1px solid var(--hv-divider);
+    background: var(--hv-chrome);
+  }
+  html [id="root"] .sidenav nav {
+    gap: 4px;
+    padding: 0 12px;
+  }
+  html [id="root"] .sidenav nav a,
+  html [id="root"] .sidenav nav a[aria-current="page"] {
+    padding: 6px 10px;
+    white-space: nowrap;
+  }
+  html [id="root"] .sidenav nav a.danger-link {
+    margin-top: 0;
+  }
+  html [id="root"] .content {
+    padding: 24px 16px 48px;
+  }
+  html [id="root"] .topbar {
+    padding: 0 16px;
+  }
+}
+
+/* ---- Gates: sign-in, reset, sign-up, join. HappyUI's gate column, centred,
+ * with the top bar as its logo row ------------------------------------- */
+
+html [id="root"]:has(> main.signin) {
+  position: relative;
+  justify-content: center;
+  align-items: center;
+  padding: 88px 16px;
+}
+html [id="root"]:has(> main.signin) > .topbar {
+  position: static;
+  width: 100%;
+  max-width: 26rem;
+  height: auto;
+  padding: 0 24px;
+  margin: 0 0 32px;
+  border: 0;
+  background: transparent;
+}
+html [id="root"]:has(> main.signin) .wordmark img.logo {
+  height: 32px;
+}
+html [id="root"]:has(> main.signin) .wordmark {
+  font-size: 20px;
+}
+html [id="root"] main.signin {
+  flex: none;
+  display: block;
+  width: 100%;
+  max-width: 26rem;
+  padding: 0;
+}
+html [id="root"] .signin .card {
+  max-width: none;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+  overflow: visible;
+}
+html [id="root"] .signin .card .inner {
+  padding: 0 24px;
+}
+html [id="root"] .signin h1 {
+  margin: 0;
+  font-size: 28px;
+  font-weight: 400;
+}
+html [id="root"] .signin .sub {
+  margin: 8px 0 24px;
+  color: var(--hv-muted);
+}
+html [id="root"] .signin .row.between,
+html [id="root"] .signin .row.end {
+  flex-direction: column-reverse;
+  align-items: stretch;
+  gap: 12px;
+  margin-top: 12px;
+}
+html [id="root"] .signin .row > a.small,
+html [id="root"] .signin .row > .btn.quiet {
+  align-self: flex-start;
+}
+html [id="root"] .signin .row > a.small,
+html [id="root"] .signin .row > .btn.quiet {
+  font-size: 12px;
+}
+html [id="root"] .signin .btn.quiet,
+html [id="root"] .mig .btn.quiet {
+  min-height: 0;
+  padding: 2px 0;
+  background: transparent;
+}
+html [id="root"] .signin .btn.quiet:hover:not(:disabled),
+html [id="root"] .mig .btn.quiet:hover:not(:disabled) {
+  background: transparent;
+  text-decoration: underline;
+}
+html [id="root"] .signin .passkey-alt {
+  margin-top: 12px;
+  padding-top: 0;
+  border-top: 0;
+}
+html [id="root"] .signin .alt {
+  margin-top: 24px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hv-border);
+  font-size: 14px;
+  text-align: left;
+  color: var(--hv-muted);
+}
+html [id="root"] .signin .brand-links {
+  position: absolute;
+  inset: auto 16px 32px;
+  margin: 0;
+}
+@media (max-width: 720px) {
+  html [id="root"] input,
+  html [id="root"] select,
+  html [id="root"] .affix > span {
+    font-size: 16px;
+  }
+}
+
+/* ---- /migrate: the gate's column, steps as HappyUI's timeline ------------- */
+
+html [id="root"]:has(> main.mig) > .topbar {
+  position: static;
+  height: 89px;
+  padding: 0 max(20px, calc((100vw - 980px) / 2));
+  border: 0;
+  background: transparent;
+}
+html [id="root"]:has(> main.mig) .wordmark img.logo {
+  height: 32px;
+}
+html [id="root"]:has(> main.mig) .wordmark {
+  font-size: 20px;
+}
+html [id="root"] main.mig {
+  max-width: 1020px;
+  padding: 24px 20px 72px;
+  grid-template-columns: 220px minmax(0, 34rem);
+  align-content: start;
+  gap: 64px;
+}
+html [id="root"] .mig-rail {
+  top: 24px;
+}
+html [id="root"] .mig-rail ol {
+  margin: 0 0 32px;
+}
+html [id="root"] .mig-rail li {
+  position: relative;
+  gap: 12px;
+  padding: 0 0 16px;
+  font-size: 14px;
+  line-height: 20px;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-rail li:not(:last-child)::before {
+  content: "";
+  position: absolute;
+  top: 22px;
+  bottom: 2px;
+  left: 9.5px;
+  width: 1px;
+  background: var(--hv-border);
+}
+html [id="root"] .mig-rail li .n {
+  width: 20px;
+  height: 20px;
+  border: 0;
+  border-radius: 50%;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--hv-border);
+  color: var(--hv-muted);
+  font-family: var(--hv-font-mono);
+  font-size: 10px;
+  font-weight: 400;
+}
+html [id="root"] .mig-rail li .n svg {
+  width: 12px;
+  height: 12px;
+}
+html [id="root"] .mig-rail li.done {
+  color: var(--hv-fg);
+}
+html [id="root"] .mig-rail li.done .n {
+  background: var(--hv-success-surface);
+  box-shadow: inset 0 0 0 1px currentColor;
+  color: var(--hv-success-text);
+}
+html [id="root"] .mig-rail li.now {
+  color: var(--hv-fg);
+  font-weight: 400;
+}
+html [id="root"] .mig-rail li.now .n {
+  background: transparent;
+  box-shadow: inset 0 0 0 2px currentColor;
+  color: var(--hv-accent);
+}
+html [id="root"] .mig-standing {
+  padding-top: 12px;
+  border-top: 1px solid var(--hv-divider);
+}
+html [id="root"] .mig-standing h2 {
+  font-family: var(--hv-font-mono);
+  font-size: 10px;
+  font-weight: 400;
+  letter-spacing: 0;
+  text-transform: lowercase;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-standing dt {
+  font-family: var(--hv-font-mono);
+  font-size: 10px;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-standing dd {
+  font-size: 12px;
+}
+html [id="root"] .mig-standing p {
+  font-family: var(--hv-font-sans);
+  font-size: 12px;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-mode {
+  font-size: 12px;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-card {
+  max-width: none;
+  padding: 0;
+  border: 0;
+  border-radius: 0;
+  background: transparent;
+}
+html [id="root"] .mig-card h1 {
+  margin: 0 0 8px;
+  font-size: 28px;
+  letter-spacing: -0.02em;
+}
+html [id="root"] .mig-card .sub {
+  margin: 0 0 24px;
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-need,
+html [id="root"] .mig-spaces {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: var(--hv-radius-button);
+  background: var(--hv-surface);
+  font-size: 14px;
+}
+html [id="root"] .mig-need strong:first-child {
+  font-family: var(--hv-font-mono);
+  font-size: 12px;
+  font-weight: 400;
+}
+html [id="root"] .mig-check {
+  gap: 10px;
+  padding: 6px 0;
+  border-top: 0;
+}
+html [id="root"] .mig-check .icon {
+  width: 16px;
+  height: 20px;
+}
+html [id="root"] .mig-check .icon svg {
+  width: 14px;
+  height: 14px;
+}
+html [id="root"] .mig-check.ok .icon {
+  color: var(--hv-success-text);
+}
+html [id="root"] .mig-check.warn .icon {
+  color: var(--hv-warning-text);
+}
+html [id="root"] .mig-check.bad .icon {
+  color: var(--hv-danger-text);
+}
+html [id="root"] .mig-check strong {
+  font-weight: 400;
+}
+html [id="root"] .mig-check .small {
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-bar {
+  height: 3px;
+  border-radius: var(--hv-radius-nav);
+  background: var(--hv-divider);
+}
+html [id="root"] .mig-bar > div {
+  border-radius: var(--hv-radius-nav);
+  background: var(--hv-accent);
+}
+html [id="root"] .mig-next li {
+  color: var(--hv-muted);
+}
+html [id="root"] .mig-next li strong {
+  font-weight: 500;
+  color: var(--hv-fg);
+}
+html [id="root"] .mig-card .row.end > .btn.primary,
+html [id="root"] .mig-card .row.between > .btn.primary {
+  min-width: 12rem;
+}
+@media (max-width: 820px) {
+  html [id="root"]:has(> main.mig) > .topbar {
+    height: 72px;
+    padding: 0 20px;
+  }
+  html [id="root"] main.mig {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 24px;
+    padding-top: 8px;
+  }
+  html [id="root"] .mig-rail:not(:has(.mig-standing)) {
+    display: none;
+  }
+  html [id="root"] .mig-card .row > .btn.primary {
+    flex: 1 1 100%;
+  }
+}
+
+html [id="root"] .signin .captcha {
+  min-height: 65px;
+  margin: 12px 0;
+}
+html [id="root"] .signin .captcha .cf-turnstile {
+  max-width: 100%;
+}
+html [id="root"] .signin .card .inner > :last-child,
+html [id="root"] .signin .card .inner > form > :last-child {
+  margin-bottom: 0;
+}

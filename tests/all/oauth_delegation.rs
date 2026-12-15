@@ -291,6 +291,109 @@ async fn a_shared_session_is_never_first_party() {
     assert_eq!(r.status, 200, "{}", r.body);
 }
 
+/// `--auto-consent-clients` doesn't reach a shared session: an app on the
+/// list gets what was shared with it, never first party.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_shared_session_is_never_auto_approved() {
+    let (client_sk, jwk) = client_key();
+    let redirect = "https://app.example.com/callback";
+    let b_id = serve_metadata(|id| confidential_metadata(id, redirect, &jwk)).await;
+    let listed = vlpds::oauth::client::DiscoverableClientId::parse(&b_id, true).unwrap();
+    let s = spawn_with(|c| {
+        on(c);
+        c.auto_consent_clients = vec![listed];
+    })
+    .await;
+    let acct = create_account(&s, "autoshare").await;
+    let (ka, kb) = (DpopKey::new(), DpopKey::new());
+    let a = Flow::loopback(SHARER, &ka);
+    let b = Flow::new(&b_id, redirect, "atproto transition:generic", &kb);
+    let ta = grant(&s, &mut Browser::default(), &a, &acct).await;
+    let code = code_of(&share(&s, &a, &ta.access, &b_id, SAVES).await);
+    let assertion = client_assertion(&client_sk, &b_id, &s.base);
+    let pairs = [
+        ("grant_type", EXCHANGE),
+        ("client_id", b_id.as_str()),
+        ("subject_token", code.as_str()),
+        ("subject_token_type", CODE),
+        ("client_assertion_type", JWT_BEARER),
+        ("client_assertion", assertion.as_str()),
+    ];
+    let tb = tokens(&as_post(&s, b.key, "/oauth/token", &pairs).await);
+    assert_eq!(tb.scope, SAVES);
+    assert_eq!(create_post(&s, &kb, &tb.access, &acct.did, "com.example.save").await.status, 200);
+    assert_eq!(create_post(&s, &kb, &tb.access, &acct.did, "app.bsky.feed.post").await.status, 403);
+    let r = xrpc_dpop(&s, &kb, &tb.access, "GET", "vlpds.oauth.listSessions", None).await;
+    assert_eq!(r.status, 403, "{}", r.body);
+}
+
+/// A listed app asking for `transition:delegate` gets the consent screen
+/// until the user approves it, so they see "Share with other apps" once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listed_client_asking_to_share_sees_the_consent_screen_once() {
+    let (client_sk, jwk) = client_key();
+    let redirect = "https://app.example.com/callback";
+    let id = serve_metadata(|id| {
+        let mut md = confidential_metadata(id, redirect, &jwk);
+        md["scope"] = json!(SHARER);
+        md
+    })
+    .await;
+    let listed = vlpds::oauth::client::DiscoverableClientId::parse(&id, true).unwrap();
+    let s = spawn_with(|c| {
+        on(c);
+        c.auto_consent_clients = vec![listed];
+    })
+    .await;
+    let acct = create_account(&s, "autodelegate").await;
+    let key = DpopKey::new();
+    let flow = |scope: &str, extra: &[(&str, &str)]| {
+        let mut f = Flow::new(&id, redirect, scope, &key)
+            .with("client_assertion_type", JWT_BEARER)
+            .with("client_assertion", &client_assertion(&client_sk, &id, &s.base));
+        for (k, v) in extra {
+            f = f.with(k, v);
+        }
+        f
+    };
+    let mut b = Browser::default();
+
+    // without it: straight back after the password
+    let f = flow("atproto transition:generic", &[]);
+    let ru = f.request_uri(&s, &pkce(), "a").await;
+    let (_, _, html) = b.authorize(&s, &f, &ru).await;
+    let (st, h, html) = b.sign_in(&s, &ru, &csrf_of(&html), &acct.handle, PASSWORD).await;
+    assert_eq!(st, 303, "{html}");
+    assert!(location_params(&h).1.contains_key("code"), "{h:?}");
+
+    // with it: the screen, then remembered
+    let f = flow(SHARER, &[("login_hint", &acct.handle), ("prompt", "none")]);
+    let ru = f.request_uri(&s, &pkce(), "n").await;
+    let (st, h, _) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 303);
+    assert_eq!(location_params(&h).1["error"], "consent_required");
+    let f = flow(SHARER, &[("login_hint", &acct.handle)]);
+    let ru = f.request_uri(&s, &pkce(), "d").await;
+    let (st, _, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(html.contains("Authorize access") && html.contains("Share with other apps"), "{html}");
+    let form = [("request_uri", ru.as_str()), ("csrf", &csrf_of(&html)), ("did", &acct.did), ("action", "allow")];
+    let (st, _, body) = b.post(&s, "/oauth/authorize/consent", &form).await;
+    assert_eq!(st, 303, "{body}");
+    let f = flow(SHARER, &[("login_hint", &acct.handle)]);
+    let ru = f.request_uri(&s, &pkce(), "d2").await;
+    let (st, h, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 303, "{html}");
+    assert!(location_params(&h).1.contains_key("code"), "{h:?}");
+
+    // prompt=consent still asks
+    let f = flow(SHARER, &[("login_hint", &acct.handle), ("prompt", "consent")]);
+    let ru = f.request_uri(&s, &pkce(), "c").await;
+    let (st, _, html) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 200);
+    assert!(html.contains("Share with other apps"), "{html}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn off_by_default() {
     let s = spawn().await;

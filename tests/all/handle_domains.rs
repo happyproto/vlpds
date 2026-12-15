@@ -321,3 +321,29 @@ async fn rows_without_suffixes_are_seeded() {
     .await;
     assert!(saved.is_some(), "seeded rows never written back");
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn group_handle_domains_take_only_groups() {
+    let s = TestServer::spawn_with(|c| {
+        c.spaces = true;
+        c.groups = true;
+        c.group_handle_domains = vec!["groups.vlpds.test".into()];
+    })
+    .await;
+    add(&s, "groups.vlpds.test").await.ok();
+
+    let handle = format!("{}.groups.vlpds.test", unique_name("gperson"));
+    let body = json!({"handle": handle, "password": PASSWORD, "email": "gperson@example.com"});
+    s.xrpc.post("com.atproto.server.createAccount", &body, &Auth::None).await.err(400, "UnsupportedDomain");
+
+    let alice = s.create_account("gpalice").await;
+    let to_group = format!("{}.groups.vlpds.test", unique_name("gpalice"));
+    let r = s.xrpc.post("com.atproto.identity.updateHandle", &json!({"handle": to_group}), &alice.auth()).await;
+    r.err(400, "UnsupportedDomain");
+    let to_person = format!("{}.{HANDLE_DOMAIN}", unique_name("gpalice"));
+    s.xrpc.post("com.atproto.identity.updateHandle", &json!({"handle": to_person}), &alice.auth()).await.ok();
+
+    let group = format!("{}.groups.vlpds.test", unique_name("grp"));
+    let r = s.xrpc.post("vlpds.groups.createGroup", &json!({"handle": group}), &alice.auth()).await.ok();
+    assert_eq!(r["handle"], json!(group), "{r}");
+}

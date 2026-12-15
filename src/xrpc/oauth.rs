@@ -955,7 +955,11 @@ impl Flow {
     }
 }
 
+/// What the pages call this server: `--brand-name`, else the public URL's host.
 fn server_name(app: &App) -> String {
+    if let Some(name) = &app.config.brand.name {
+        return name.clone();
+    }
     reqwest::Url::parse(&app.public_url)
         .ok()
         .and_then(|u| u.host_str().map(String::from))
@@ -997,10 +1001,18 @@ pub(super) async fn device_accounts(app: &App, d: &Device) -> Vec<(String, Strin
 /// A group's consent is its member's, for what their roles grant now: a
 /// role gained since asks again.
 async fn consent_required(app: &App, flow: &Flow, did: &str) -> Result<bool, OAuthError> {
+    let auto = app.config.auto_consent_clients.iter().any(|c| *c == *flow.client.id);
+    if auto && !flow.client.is_confidential() {
+        tracing::warn!(client_id = %flow.client.id, "--auto-consent-clients lists a public client: consent shown");
+    }
     if flow.req.params.prompt.as_deref() == Some("consent") || !flow.client.is_confidential() {
         return Ok(true);
     }
+    let shares = flow.req.params.scope.split(' ').any(|s| s == crate::oauth::scopes::DELEGATE_SCOPE);
     let member = flow.req.member.as_deref();
+    if auto && !shares && member.is_none() && flow.req.controller.is_none() {
+        return Ok(false);
+    }
     let Some(a) = store::get_authorization(app, did, member, &flow.client.id).await? else {
         return Ok(true);
     };
@@ -1211,7 +1223,7 @@ async fn authorize_act_as(State(app): AppState, headers: HeaderMap, body: AxByte
 }
 
 /// Approves directly when the user already granted these scopes to this
-/// confidential client.
+/// confidential client, or the operator lists it (`--auto-consent-clients`).
 async fn consent_step(app: &App, mut flow: Flow, did: &str) -> Response {
     let acct = match account_any(app, did).await {
         Ok(a) => a,
@@ -1403,6 +1415,21 @@ async fn authorize_create_group(State(app): AppState, headers: HeaderMap, body: 
     let field = |k: &str| f.get(k).map(|v| v.trim().to_string()).unwrap_or_default();
     let (typed, display_name) = (field("handle").trim_start_matches('@').to_ascii_lowercase(), field("display_name"));
     let handle = app.handle_domains.qualify(&typed);
+    if let Err(e) = super::groups::check_handle(&app, &handle).await {
+        return create_group_page(
+            &app,
+            &flow,
+            &creator,
+            &typed,
+            &display_name,
+            Some(&e.message),
+            StatusCode::BAD_REQUEST,
+        )
+        .await;
+    }
+    if let Err(e) = super::groups::check_founder_limit(&creator) {
+        return error_page(&app, e.status, "Too many groups", &e.message);
+    }
     let made = super::groups::create_group(
         &app,
         super::groups::NewGroup {
@@ -2444,7 +2471,7 @@ fn signup_page_with(
 ) -> Response {
     let csrf = flow.csrf(app);
     let name = server_name(app);
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let form = ui::SignupForm {
         handle: &v.handle,
@@ -2452,7 +2479,8 @@ fn signup_page_with(
         domains: &domains,
         email: &v.email,
         invite_code: &v.invite_code,
-        invite_required: app.config.invite_required,
+        invite_required: app.config.invite_required && app.config.signup_captcha.is_none(),
+        captcha: app.config.signup_captcha.as_deref(),
         error,
     };
     let ctx = flow.ctx(&csrf, &name);
@@ -2469,8 +2497,9 @@ fn signup_page_with(
         false => ui::signup(&app.config.brand, &ctx, &form),
     };
     let mut r = flow.page(app, body);
-    if app.config.signup_methods {
-        set_signup_csp(app, &mut r, &flow.form_action());
+    let captcha = app.config.signup_captcha.as_ref().map(|c| c.provider);
+    if app.config.signup_methods || captcha.is_some() {
+        set_signup_csp(app, &mut r, &flow.form_action(), app.config.signup_methods, captcha);
     }
     *r.status_mut() = status;
     r
@@ -2498,10 +2527,16 @@ fn signup_provider_links(app: &App, flow: &Flow) -> Vec<ui::ProviderLink> {
         .collect()
 }
 
-fn set_signup_csp(app: &App, r: &mut Response, form_action: &[String]) {
+fn set_signup_csp(
+    app: &App,
+    r: &mut Response,
+    form_action: &[String],
+    script: bool,
+    captcha: Option<crate::captcha::Provider>,
+) {
     r.headers_mut().insert(
         header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_str(&ui::csp_signup(&app.config.brand, form_action)).unwrap(),
+        HeaderValue::from_str(&ui::csp_signup(&app.config.brand, form_action, script, captcha)).unwrap(),
     );
 }
 
@@ -2515,17 +2550,13 @@ fn signup_passkey_binding(device_id: &str, flow_id: &str, did: &str) -> String {
     format!("signup\0{device_id}\0{flow_id}\0{did}")
 }
 
-/// The form's handle: its first label under the chosen domain, or a full
-/// handle under a served one.
-fn signup_handle(app: &App, v: &SignupValues) -> String {
-    match app.handle_domains.under(&v.handle) {
-        Some(_) => v.handle.clone(),
-        None => {
-            let domain = app.handle_domains.served(&v.domain).filter(|d| *d == v.domain);
-            format!("{}.{}", v.handle, domain.as_deref().unwrap_or(app.handle_domains.primary()))
-        }
-    }
+/// The form's handle, under a domain a person may use
+/// ([`crate::handle_domains::HandleDomains::signup_handle`]).
+pub(super) fn signup_handle(app: &App, v: &SignupValues) -> Result<String, &'static str> {
+    app.handle_domains.signup_handle(&app.config.group_handle_domains, &v.handle, &v.domain).ok_or(GROUP_DOMAIN)
 }
+
+pub(super) const GROUP_DOMAIN: &str = "That domain is only for groups. Pick another one for your handle.";
 
 fn pending_values(p: &store::PasskeySignup) -> SignupValues {
     SignupValues {
@@ -2559,7 +2590,7 @@ fn passkey_signup_page(app: &App, flow: &Flow, error: Option<&str>) -> Response 
         },
     );
     let mut r = flow.page(app, body);
-    set_signup_csp(app, &mut r, &flow.form_action());
+    set_signup_csp(app, &mut r, &flow.form_action(), true, None);
     if error.is_some() {
         *r.status_mut() = StatusCode::BAD_REQUEST;
     }
@@ -2583,15 +2614,42 @@ async fn drop_passkey_signup(app: &App, flow: &mut Flow) -> Result<(), OAuthErro
 /// before writing, then a DID minted ahead (the passkey's user handle is
 /// the DID), kept on the request with its reserved key, and the passkey
 /// step. Nothing is created yet.
-async fn passkey_signup_start(app: &App, mut flow: Flow, v: SignupValues) -> Response {
+async fn passkey_signup_start(
+    app: &App,
+    mut flow: Flow,
+    v: SignupValues,
+    captcha: super::pending_signup::CaptchaProof,
+) -> Response {
+    use super::pending_signup::CaptchaProof;
+    use crate::captcha::{Admission, Verdict};
     if super::passkeys::rp(app).is_err() {
         let msg = "Passkeys aren't available here. Use a password instead.";
         return signup_page_with(app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST, true);
     }
+    // the token is spent here; the pending sign-up the passkey makes
+    // carries the pass
+    let admission = match &app.config.signup_captcha {
+        Some(c) if v.invite_code.trim().is_empty() => {
+            let verdict = match captcha {
+                CaptchaProof::Token(t) => c.verify(&t).await,
+                CaptchaProof::None | CaptchaProof::Passed => Verdict::Missing,
+            };
+            if let Err(e) = super::pending_signup::check_captcha(verdict) {
+                return signup_page(app, &flow, &v, Some(&e.message), e.status);
+            }
+            Admission::Captcha
+        }
+        _ => Admission::Invite,
+    };
+    let handle = match signup_handle(app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page(app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST),
+    };
     let inp = super::server::CreateAccountIn {
-        handle: signup_handle(app, &v),
+        handle,
         email: Some(v.email.clone()),
         invite_code: Some(v.invite_code.clone()).filter(|c| !c.is_empty()),
+        admission,
         ..Default::default()
     };
     let handle = match super::server::precheck_signup(app, &inp).await {
@@ -2616,6 +2674,7 @@ async fn passkey_signup_start(app: &App, mut flow: Flow, v: SignupValues) -> Res
         domain: v.domain,
         email: inp.email.unwrap_or_default(),
         invite_code: v.invite_code,
+        admission,
         did,
         did_key,
         genesis,
@@ -2692,6 +2751,10 @@ async fn passkey_signup_finish(app: &App, mut flow: Flow, f: &HashMap<String, St
             domain: p.domain.clone(),
             email: p.email.clone(),
             invite_code: p.invite_code.clone(),
+            captcha: match p.admission {
+                crate::captcha::Admission::Captcha => super::pending_signup::CaptchaProof::Passed,
+                crate::captcha::Admission::Invite => super::pending_signup::CaptchaProof::None,
+            },
             prepared: Some((p.did.clone(), p.did_key.clone(), p.genesis.clone())),
             passkey: Some(cred),
             device_id: Some(flow.device.id.clone()),
@@ -2846,6 +2909,16 @@ async fn authorize_recovery_key(State(app): AppState, headers: HeaderMap, body: 
     consent_step(&app, flow, &did).await
 }
 
+/// The sign-up form's CAPTCHA token (`--signup-captcha`).
+fn captcha_token(app: &App, f: &HashMap<String, String>) -> super::pending_signup::CaptchaProof {
+    use super::pending_signup::CaptchaProof;
+    let field = app.config.signup_captcha.as_ref().map(|c| c.provider.response_field());
+    match field.and_then(|k| f.get(k)) {
+        Some(t) => CaptchaProof::Token(t.clone()),
+        None => CaptchaProof::None,
+    }
+}
+
 /// Creates the account as createAccount does (without a legacy session),
 /// signs it in on this device and continues to consent.
 async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxBytes) -> Response {
@@ -2878,12 +2951,15 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         return signup_page_with(&app, &flow, &v, Some(msg), StatusCode::TOO_MANY_REQUESTS, method.is_empty());
     }
     match method.as_str() {
-        "passkey" => return passkey_signup_start(&app, flow, v).await,
+        "passkey" => return passkey_signup_start(&app, flow, v, captcha_token(&app, &f)).await,
         "passkey-finish" => return passkey_signup_finish(&app, flow, &f).await,
         _ => {}
     }
     // the form asks for the first label; a full handle under a served domain is fine too
-    let handle = signup_handle(&app, &v);
+    let handle = match signup_handle(&app, &v) {
+        Ok(h) => h,
+        Err(msg) => return signup_page_with(&app, &flow, &v, Some(msg), StatusCode::BAD_REQUEST, method.is_empty()),
+    };
     if app.config.require_email_confirmation {
         let s = super::pending_signup::Start {
             handle,
@@ -2891,6 +2967,7 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
             domain: v.domain.clone(),
             email: v.email.clone(),
             invite_code: v.invite_code.clone(),
+            captcha: captcha_token(&app, &f),
             password: f.get("password").cloned(),
             device_id: Some(flow.device.id.clone()),
             request_id: Some(flow.id.clone()),
@@ -2898,6 +2975,9 @@ async fn authorize_sign_up(State(app): AppState, headers: HeaderMap, body: AxByt
         };
         return match start_pending(&app, &mut flow, s).await {
             Ok(r) => r,
+            Err(e) if e.error == "CaptchaUnavailable" => {
+                signup_page_with(&app, &flow, &v, Some(&e.message), e.status, true)
+            }
             Err(e) if e.status == StatusCode::SERVICE_UNAVAILABLE => {
                 with_retry_after(signup_page_with(&app, &flow, &v, Some(BUSY_MESSAGE), e.status, true))
             }
@@ -2975,11 +3055,12 @@ struct EmailPage<'a> {
     error: Option<&'a str>,
     changing: bool,
     status: StatusCode,
+    code: &'a str,
 }
 
 impl Default for EmailPage<'_> {
     fn default() -> Self {
-        EmailPage { notice: None, error: None, changing: false, status: StatusCode::OK }
+        EmailPage { notice: None, error: None, changing: false, status: StatusCode::OK, code: "" }
     }
 }
 
@@ -3012,6 +3093,7 @@ async fn check_email_page(
             notice: o.notice,
             changing: o.changing,
             confirmed: p.confirmed_at.is_some(),
+            code: o.code,
         },
     );
     // Confirm can end in the redirect back to the app
@@ -3130,6 +3212,15 @@ async fn signup_email_post(
         Ok((Confirmed::Created | Confirmed::Already, held)) => signup_email_continue(&app, &headers, ip, held.p).await,
         Ok((Confirmed::Wrong(left), held)) => {
             check_email_page(&app, &device, &held.p, bad(&ps::wrong_code(left))).await
+        }
+        Ok((Confirmed::Capped, held)) => {
+            let o = EmailPage {
+                error: Some(ps::CAPPED),
+                status: StatusCode::TOO_MANY_REQUESTS,
+                code,
+                ..Default::default()
+            };
+            check_email_page(&app, &device, &held.p, o).await
         }
         Ok((Confirmed::Locked, _)) => error_page(&app, StatusCode::BAD_REQUEST, "Sign-up cancelled", ps::LOCKED),
         Ok((Confirmed::Expired | Confirmed::BadLink, _)) => {
@@ -3274,6 +3365,9 @@ async fn signup_link_post(
             error_page(&app, StatusCode::BAD_REQUEST, "This link no longer works", LINK_STALE)
         }
         Ok((Confirmed::Locked, _)) => error_page(&app, StatusCode::BAD_REQUEST, "Sign-up cancelled", ps::LOCKED),
+        Ok((Confirmed::Capped, _)) => {
+            error_page(&app, StatusCode::TOO_MANY_REQUESTS, "Too many sign-ups right now", ps::CAPPED_LINK)
+        }
         Ok((Confirmed::Expired, _)) => link_gone(&app, did).await,
         Err(e) => signup_failed(&app, &e),
     }
@@ -4227,7 +4321,7 @@ pub(super) async fn federated_signup_page(
     error: Option<&str>,
     status: StatusCode,
 ) -> Response {
-    let domains = app.handle_domains.names();
+    let domains = app.handle_domains.personal(&app.config.group_handle_domains);
     let domain = domains.iter().find(|d| **d == v.domain).unwrap_or(&domains[0]);
     let name = server_name(app);
     let render = |device_id: &str, ctx: Option<&ui::Ctx>| {
@@ -4247,6 +4341,7 @@ pub(super) async fn federated_signup_page(
                     email: &v.email,
                     invite_code: &v.invite_code,
                     invite_required,
+                    captcha: None,
                     error,
                 },
             },

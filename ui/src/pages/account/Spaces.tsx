@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react'
 import { Confirm, CopyText, Empty, ErrorNotice, JsonView, Loading, Notice, PageHead, Panel, Spinner } from '../../components/ui'
+import { serverName } from '../../lib/brand'
 import { fmtNum, fmtTime, short } from '../../lib/format'
 import { useAction, useLoad, useSession } from '../../lib/hooks'
 import { ACCOUNT_CALLBACK_PATH, clientInfo, type OAuthSession } from '../../lib/oauth'
@@ -69,7 +70,7 @@ function ConnectPanel({ error }: { error?: unknown }) {
       <p>
         Spaces hold data that isn't public: what you write in a group or a private app lives in a space, and only the people the space admits can read
         it. Your password can't open it. This page asks for a separate permission, just for this section, to read your own space data on{' '}
-        {location.hostname} and nothing else.
+        {serverName} and nothing else.
       </p>
       <p className="small muted">
         It lasts while you stay in this section. Leaving it or signing out revokes it, and nothing is kept in this browser after that.

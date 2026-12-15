@@ -290,6 +290,32 @@ impl ClientCredentials {
     }
 }
 
+/// A discoverable client's ID: the URL of its metadata document, in
+/// canonical form. A loopback client is always public, so it has none.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DiscoverableClientId(String);
+
+impl DiscoverableClientId {
+    pub fn parse(id: &str, dev_mode: bool) -> Result<DiscoverableClientId, OAuthError> {
+        match parse_client_id(id, dev_mode)? {
+            ClientIdKind::Discoverable(_) => Ok(DiscoverableClientId(id.to_string())),
+            ClientIdKind::Loopback { .. } => Err(OAuthError::invalid_client_metadata(&format!(
+                "Invalid client ID \"{id}\": a loopback client is always public"
+            ))),
+        }
+    }
+
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
+
+impl PartialEq<str> for DiscoverableClientId {
+    fn eq(&self, other: &str) -> bool {
+        self.0 == other
+    }
+}
+
 fn is_loopback_host(h: &str) -> bool {
     h == "localhost" || h == "127.0.0.1" || h == "[::1]"
 }
@@ -968,6 +994,18 @@ mod tests {
         assert!(parse_client_id("https://app.example.com/a/../x.json", false).is_err());
         assert!(parse_client_id("http://app.example.com/x.json", false).is_err());
         assert!(parse_client_id("http://127.0.0.1:1234/x.json", true).is_ok());
+    }
+
+    #[test]
+    fn discoverable_client_ids() {
+        let id = "https://app.example.com/client-metadata.json";
+        assert_eq!(DiscoverableClientId::parse(id, false).unwrap().as_str(), id);
+        assert!(DiscoverableClientId::parse("http://localhost", false).is_err());
+        assert!(DiscoverableClientId::parse("http://localhost?scope=atproto", true).is_err());
+        assert!(DiscoverableClientId::parse("https://app.example.com/", false).is_err());
+        assert!(DiscoverableClientId::parse("app.example.com/client-metadata.json", false).is_err());
+        assert!(DiscoverableClientId::parse("http://127.0.0.1:1234/x.json", false).is_err());
+        assert!(DiscoverableClientId::parse("http://127.0.0.1:1234/x.json", true).is_ok());
     }
 
     #[test]

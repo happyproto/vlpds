@@ -2,6 +2,7 @@ import { useState } from 'react'
 import { ErrorNotice, Field, Loading, Notice, PageHead, Panel, Spinner, Status } from '../../components/ui'
 import { useAction, useActingAsCharacter, useLoad } from '../../lib/hooks'
 import { acall, call } from '../../lib/xrpc'
+import { personalDomains } from '../../lib/domains'
 import { HandleChange } from './HandleChange'
 import { loadSession } from './Overview'
 
@@ -23,7 +24,7 @@ export function Identity() {
       ) : (
         <>
           {desc.data ? (
-            <HandleChange current={d.handle} did={d.did} domains={desc.data.availableUserDomains ?? []} onDone={info.reload} />
+            <HandleChange current={d.handle} did={d.did} domains={personalDomains(desc.data)} onDone={info.reload} />
           ) : desc.error ? (
             <ErrorNotice error={desc.error} />
           ) : (

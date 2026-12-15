@@ -134,7 +134,8 @@ pub(super) fn take<'a>(v: &mut JsonValue<'a>, k: &str) -> XResult<JsonValue<'a>>
 
 /// Reference processWriteBlobs + verifyBlob: declared mimeType and size must
 /// match the stored blob, so lexicon `accept`/`maxSize` checks hold for the
-/// real bytes. One HEAD per distinct blob (a 1 MB record can declare ~9k
+/// real bytes. As there, only on a blob's first reference: once a record of
+/// the account names it, later records may declare it differently. One HEAD per distinct blob (a 1 MB record can declare ~9k
 /// refs). Keep the returned guard until the write has applied or failed; it
 /// is taken before the checks, so a quarantine that races them is covered.
 pub(super) async fn check_blobs(app: &App, did: &str, decls: &[BlobDecl]) -> XResult<super::blobs::HeldBlobs> {
@@ -159,9 +160,28 @@ pub(super) async fn check_blobs(app: &App, did: &str, decls: &[BlobDecl]) -> XRe
         };
         stored.insert(*cid, (super::blobs::stored_mime(&found.attributes), found.meta.size));
     }
+    let mut known = std::collections::HashMap::new();
     for (cid, mime, size) in decls {
         let (stored_mime, stored_size) = &stored[cid];
-        if mime.as_deref() != Some(stored_mime.as_str()) {
+        let mime_ok = mime.as_deref() == Some(stored_mime.as_str());
+        let size_ok = *size == i64::try_from(*stored_size).ok();
+        if mime_ok && size_ok {
+            continue;
+        }
+        let referenced = match known.get(cid) {
+            Some(&r) => r,
+            None => {
+                let r = super::blobs::referenced(&*app.partition(did)?, did, &cid.to_string())
+                    .await
+                    .map_err(XrpcError::from_err)?;
+                known.insert(*cid, r);
+                r
+            }
+        };
+        if referenced {
+            continue;
+        }
+        if !mime_ok {
             return Err(XrpcError::bad(
                 "InvalidMimeType",
                 format!(
@@ -170,7 +190,7 @@ pub(super) async fn check_blobs(app: &App, did: &str, decls: &[BlobDecl]) -> XRe
                 ),
             ));
         }
-        if *size != i64::try_from(*stored_size).ok() {
+        if !size_ok {
             return Err(XrpcError::bad(
                 "InvalidSize",
                 format!(

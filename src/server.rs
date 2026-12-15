@@ -135,6 +135,9 @@ pub struct Config {
     /// sign-ups, src/xrpc/pending_signup.rs); plain createAccount sign-ups
     /// are refused.
     pub require_email_confirmation: bool,
+    /// A CAPTCHA on the OAuth sign-up page and vlpds.account.startSignup,
+    /// passed in place of an invite code (src/captcha.rs). None: off.
+    pub signup_captcha: Option<Arc<crate::captcha::Captcha>>,
     /// Accounts with controller DIDs in place of a password and an email
     /// (docs/controlled-accounts.md).
     pub controlled_accounts: bool,
@@ -186,6 +189,9 @@ pub struct Config {
     pub mail_daily_budget: u32,
     /// How long "trust this browser" skips the second factor; 0: not offered.
     pub trusted_device_days: u32,
+    /// `--auto-consent-clients`: confidential clients approved without the
+    /// consent screen, for the scopes they request.
+    pub auto_consent_clients: Vec<crate::oauth::client::DiscoverableClientId>,
     /// How long a write waits for a lexicon resolution. None: off.
     pub resolve_lexicons: Option<Duration>,
     /// AT Protocol Spaces (`--spaces`; src/space). Their NSIDs are never
@@ -194,6 +200,8 @@ pub struct Config {
     /// Atmosphere Groups (`--groups`; src/groups): group accounts and their
     /// `org.atgrp.*` methods. Needs `spaces`.
     pub groups: bool,
+    /// `--group-handle-domains`: not offered for a person's handle.
+    pub group_handle_domains: Vec<String>,
     /// Most records an account's repo in one space holds.
     pub space_repo_max_records: u64,
     /// How long space oplog rows are kept. None: forever.
@@ -381,6 +389,7 @@ impl Default for Config {
             signup_recovery_key: false,
             oauth_delegation: false,
             require_email_confirmation: false,
+            signup_captcha: None,
             controlled_accounts: false,
             controlled_accounts_per_controller: 50,
             app_directory: None,
@@ -403,9 +412,11 @@ impl Default for Config {
             rate_limit_bypass_key: None,
             mail_daily_budget: crate::ratelimit::DEFAULT_MAIL_DAILY_BUDGET,
             trusted_device_days: crate::xrpc::DEFAULT_TRUST_DAYS,
+            auto_consent_clients: Vec::new(),
             resolve_lexicons: None,
             spaces: false,
             groups: false,
+            group_handle_domains: Vec::new(),
             space_repo_max_records: crate::space::DEFAULT_MAX_RECORDS,
             space_oplog_retention: Some(crate::space::retention::DEFAULT_RETENTION),
             max_import_bytes: crate::xrpc::DEFAULT_MAX_IMPORT_BYTES,
