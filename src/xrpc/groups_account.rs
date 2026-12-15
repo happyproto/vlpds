@@ -368,6 +368,8 @@ async fn create_group(State(app): AppState, Auth(creds): Auth, Json(inp): Json<C
             description: inp.description,
             join_policy: inp.join_policy,
             public_read: inp.public_read,
+            roles: Vec::new(),
+            members: Vec::new(),
         },
     )
     .await?;

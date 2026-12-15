@@ -1439,6 +1439,8 @@ async fn authorize_create_group(State(app): AppState, headers: HeaderMap, body: 
             description: None,
             join_policy: None,
             public_read: None,
+            roles: Vec::new(),
+            members: Vec::new(),
         },
     )
     .await;

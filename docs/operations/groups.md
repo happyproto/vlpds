@@ -90,6 +90,28 @@ As the reference host, the new group gets:
 Each space's policy is published in it as `com.atproto.space.policy/self` so
 members can read it.
 
+The operator can also set up the group's first roles and members in the
+same call, with nobody signed in:
+
+- `roles`: roles beside `admin` and `member`, each `{id, displayName?,
+  description?, default?, permissions?, canAssign?}`. A role ID is 3 or more
+  lowercase letters or dashes, and `canAssign` names roles the group has (or
+  `*`).
+- `members`: `{did, roles}` for each member beside the founder, with roles
+  the group has. Listing the founder replaces their roles, which must keep
+  `admin`.
+
+```bash
+curl -u admin:$ADMIN_PASSWORD -H 'content-type: application/json' \
+  https://pds.example.com/xrpc/vlpds.admin.createGroup \
+  -d '{"handle": "garden.pds.example.com", "founder": "did:plc:alice",
+       "roles": [{"id": "billing"}],
+       "members": [{"did": "did:plc:bob", "roles": ["member"]}]}'
+```
+
+Anything else is `InvalidRequest`, and no group is made. Members hosted here
+get their confirmation written as the founder does.
+
 ## Who can read a group space
 
 A space under `org.atgrp.policy` admits:
