@@ -1331,6 +1331,10 @@ impl Worker {
             put(state::handle_key(&did, &req.handle), Bytes::from(did.to_string())),
             put(state::head_key(&did), head.encode()),
         ]);
+        if account.extra.get("deleteAfter").is_some_and(|v| v.is_string()) {
+            // created scheduled for deletion (a move-in waiting on its email)
+            muts.push(delete_after_mutation(&did, &account));
+        }
         let pending = Arc::new(AtomicU32::new(1));
         let (reply, acked_head, ack_did, a2) = (req.reply, head.clone(), did.clone(), applied.clone());
         let entry = LogEntry {

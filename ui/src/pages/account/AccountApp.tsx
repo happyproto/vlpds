@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
 import { BrandFooter, ErrorNotice, Field, Loading, Notice, Spinner, Topbar } from '../../components/ui'
+import { serverName } from '../../lib/brand'
 import { useAction, useActingAsCharacter, useLoad, useOwnerSession, useSession } from '../../lib/hooks'
 import { Link, match, navigate, syncRoute, useSearch } from '../../lib/router'
 import { acall, call, setSession, signOut, XrpcError, errText } from '../../lib/xrpc'
@@ -385,7 +386,7 @@ function SignIn() {
               {step === 'password' ? (
                 <>
                   <h1>Sign in</h1>
-                  <p className="sub">Manage your handle, security settings and data on {location.hostname}.</p>
+                  <p className="sub">Manage your handle, security settings and data on {serverName}.</p>
                   <ErrorNotice error={error} />
                   <Field label="Handle, DID or email">
                     <input

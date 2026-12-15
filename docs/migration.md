@@ -33,7 +33,8 @@ account here with its existing DID, copy its data, point the DID at the new serv
 old one off. vlpds serves a page at `/migrate` that does all of it in the browser.
 
 Accounts keep their DID, followers, posts and likes. Only `did:plc` accounts can move with the
-page, and a `did:web` is refused.
+page, and a `did:web` is refused. An operator can move a did:web in through the API, keeping its key
+([KEK and key rotation](operations/kek-and-key-rotation.md)).
 
 ## Before you start
 
