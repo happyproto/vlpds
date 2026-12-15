@@ -1,0 +1,10 @@
+# Advisories CI accepts. Every other advisory fails the `audit` job, so new
+# ones are caught. Re-check this list whenever dependencies change.
+[advisories]
+ignore = [
+    # crypto-bigint 0.5.5, through shrike (a dev-dependency) and
+    # elliptic-curve 0.13. Fixed only in 0.7.6.
+    "RUSTSEC-2026-0387",
+    # ruzstd 0.8.3, listed under object 0.39. Fixed only in 0.9.1.
+    "RUSTSEC-2026-0344",
+]
