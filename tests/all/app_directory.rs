@@ -108,7 +108,10 @@ async fn an_apps_scopes_start_a_scoped_app_password() {
 
     // search: only listings with a URI and a name
     let r = s.xrpc.get("vlpds.account.searchApps", &[("q", "boards")], &a.auth()).await.ok();
-    assert_eq!(r["apps"], json!([{"uri": LISTING, "name": "Test Boards", "tagline": "Boards for testing", "category": "Productivity"}]));
+    assert_eq!(
+        r["apps"],
+        json!([{"uri": LISTING, "name": "Test Boards", "tagline": "Boards for testing", "category": "Productivity"}])
+    );
 
     // a listing: its site is probed for client metadata
     let r = s.xrpc.get("vlpds.account.getAppScopes", &[("uri", LISTING)], &a.auth()).await.ok();
@@ -140,7 +143,11 @@ async fn an_apps_scopes_start_a_scoped_app_password() {
 
     // an unknown listing is the directory's error; a site with no metadata is NoClientMetadata
     s.xrpc
-        .get("vlpds.account.getAppScopes", &[("uri", "at://did:plc:appdirtest/fyi.atstore.listing.detail/nope")], &a.auth())
+        .get(
+            "vlpds.account.getAppScopes",
+            &[("uri", "at://did:plc:appdirtest/fyi.atstore.listing.detail/nope")],
+            &a.auth(),
+        )
         .await
         .err(400, "ListingNotFound");
     s.xrpc

@@ -73,7 +73,14 @@ fn not(code: &str) -> &'static str {
 }
 
 /// PAR (prompt=create), then the sign-up page's password form.
-pub(crate) async fn password_signup(s: &Srv, b: &mut Browser, f: &Flow<'_>, p: &Pkce, label: &str, email: &str) -> (String, Page) {
+pub(crate) async fn password_signup(
+    s: &Srv,
+    b: &mut Browser,
+    f: &Flow<'_>,
+    p: &Pkce,
+    label: &str,
+    email: &str,
+) -> (String, Page) {
     let ru = f.request_uri(s, p, "ec").await;
     let (st, _, html) = b.authorize(s, f, &ru).await;
     assert_eq!(st, 200, "{html}");

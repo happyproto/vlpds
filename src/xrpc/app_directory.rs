@@ -62,7 +62,8 @@ fn upstream(message: impl Into<String>) -> XrpcError {
 async fn directory_get(app: &App, method: &str, params: &[(&str, &str)]) -> XResult<J> {
     use futures::StreamExt;
     let base = directory(app)?.trim_end_matches('/');
-    let mut url = reqwest::Url::parse(&format!("{base}/xrpc/{method}")).map_err(|e| upstream(format!("app directory: {e}")))?;
+    let mut url =
+        reqwest::Url::parse(&format!("{base}/xrpc/{method}")).map_err(|e| upstream(format!("app directory: {e}")))?;
     url.query_pairs_mut().extend_pairs(params);
     let resp = vlatproto::http::guarded(app.config.dev_mode)
         .get(url.as_str())
@@ -170,9 +171,7 @@ fn candidates(site: &str) -> Vec<String> {
 /// The first candidate that loads as an OAuth client, all tried at once;
 /// else why the first one didn't.
 async fn find_client(app: &App, cands: &[String]) -> Result<Arc<crate::oauth::client::Client>, String> {
-    let tries = cands
-        .iter()
-        .map(|c| crate::oauth::client::get_client(c, app.config.dev_mode, &app.public_url));
+    let tries = cands.iter().map(|c| crate::oauth::client::get_client(c, app.config.dev_mode, &app.public_url));
     let mut first_err = None;
     for r in futures::future::join_all(tries).await {
         match r {
@@ -194,12 +193,24 @@ async fn get_app_scopes(State(app): AppState, Auth(creds): Auth, Query(q): Query
             let site = l["externalUrl"]
                 .as_str()
                 .filter(|s| !s.is_empty())
-                .ok_or_else(|| XrpcError::bad("NoClientMetadata", "This app's listing has no website to look for its OAuth client metadata on."))?
+                .ok_or_else(|| {
+                    XrpcError::bad(
+                        "NoClientMetadata",
+                        "This app's listing has no website to look for its OAuth client metadata on.",
+                    )
+                })?
                 .to_string();
             (candidates(&site), site)
         }
-        (None, Some(id)) if id.starts_with("https://") || id.starts_with("http://") => (vec![id.to_string()], id.to_string()),
-        _ => return Err(XrpcError::bad("InvalidRequest", "Give one of uri (an app listing) or clientId (a client metadata URL)")),
+        (None, Some(id)) if id.starts_with("https://") || id.starts_with("http://") => {
+            (vec![id.to_string()], id.to_string())
+        }
+        _ => {
+            return Err(XrpcError::bad(
+                "InvalidRequest",
+                "Give one of uri (an app listing) or clientId (a client metadata URL)",
+            ))
+        }
     };
     let client = find_client(&app, &cands).await.map_err(|why| {
         // a client ID was the only place to look, so its failure is the answer
