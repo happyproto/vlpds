@@ -69,17 +69,24 @@ struct RoleIn {
     can_assign: Vec<String>,
 }
 
+/// Trimmed and deduplicated as vlpds.groups.putRole writes a role.
 impl From<RoleIn> for model::Role {
     fn from(r: RoleIn) -> model::Role {
+        let text = |s: Option<String>| s.map(|s| s.trim().to_string()).filter(|s| !s.is_empty());
         model::Role {
             id: r.id,
-            display_name: r.display_name,
-            description: r.description,
+            display_name: text(r.display_name),
+            description: text(r.description),
             default: r.default,
-            permissions: r.permissions,
-            can_assign: r.can_assign,
+            permissions: distinct(r.permissions.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
+            can_assign: distinct(r.can_assign.into_iter().map(|s| s.trim().to_string()).filter(|s| !s.is_empty())),
         }
     }
+}
+
+fn distinct(v: impl IntoIterator<Item = String>) -> Vec<String> {
+    let mut seen = std::collections::BTreeSet::new();
+    v.into_iter().filter(|s| seen.insert(s.clone())).collect()
 }
 
 /// The group's roles and memberships: the built-in roles with `extra`, and
@@ -92,7 +99,7 @@ fn roster(
     let bad = |m: String| XrpcError::bad("InvalidRequest", m);
     let mut roles: Vec<model::Role> = model::default_roles().into_values().collect();
     for r in extra {
-        if !model::valid_role_id(&r.id) {
+        if !model::valid_role_id(&r.id) || r.id.len() > 64 {
             return Err(bad(format!("Invalid role ID: {}", r.id)));
         }
         if roles.iter().any(|x| x.id == r.id) {
@@ -121,9 +128,7 @@ fn roster(
         if let Some(r) = m.roles.iter().find(|r| !known(r)) {
             return Err(bad(format!("Unknown role for {}: {r}", m.did)));
         }
-        let mut held = m.roles;
-        held.sort();
-        held.dedup();
+        let held = distinct(m.roles);
         if m.did == founder {
             if !held.iter().any(|r| r == "admin") {
                 return Err(bad("The founder must keep admin".into()));
@@ -175,8 +180,7 @@ pub(crate) fn check_founder_limit(founder: &str) -> XResult<()> {
 }
 
 /// Makes the group: Ok((did, handle)). A failure after the account exists
-/// leaves it (without some of its spaces) and says so; the operator deletes
-/// it.
+/// deletes it again; only if that fails too is it left, and the error says so.
 pub(crate) async fn create_group(app: &App, g: NewGroup) -> XResult<(String, String)> {
     enabled(app)?;
     let join_policy = g.join_policy.as_deref().unwrap_or("approval");
@@ -244,17 +248,28 @@ pub(crate) async fn create_group(app: &App, g: NewGroup) -> XResult<(String, Str
         open(MEMBERS_SPACE, GroupPolicy::members_default(), members_writes).await
     };
     if let Err(e) = made.await {
-        tracing::warn!(did = %did, "a group's account was made, then its spaces failed: {}", e.message);
-        return Err(XrpcError::internal(format!(
-            "the group's account {did} was made, but not all of its spaces: {}",
-            e.message
-        )));
+        tracing::warn!(did = %did, "a group's spaces failed, undoing its account: {}", e.message);
+        if let Err(u) = undo(app, &did).await {
+            tracing::warn!(did = %did, "undoing a half-made group: {}", u.message);
+            return Err(XrpcError::internal(format!(
+                "the group's account {did} was made, but not all of its spaces: {}",
+                e.message
+            )));
+        }
+        return Err(e);
     }
     // each member's side of their membership, when their account is here
     for (member, _) in &members {
         super::groups_member::confirm_if_here(app, member, &did).await;
     }
     Ok((did, acct.handle))
+}
+
+/// Deletes a group whose spaces failed, and ends its DID as deleteGroup does.
+async fn undo(app: &App, did: &str) -> XResult<()> {
+    super::groups_admin::tombstone_if_ours(app, did).await?;
+    let from = super::server::delete_from(app, did).await?;
+    super::server::finish_delete(app, did, from, "group", None).await
 }
 
 #[derive(Deserialize)]

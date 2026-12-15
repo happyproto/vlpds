@@ -109,8 +109,11 @@ curl -u admin:$ADMIN_PASSWORD -H 'content-type: application/json' \
        "members": [{"did": "did:plc:bob", "roles": ["member"]}]}'
 ```
 
-Anything else is `InvalidRequest`, and no group is made. Members hosted here
-get their confirmation written as the founder does.
+Anything else is `InvalidRequest`, and no group is made. The records are the
+ones `putRole` and `putMember` would write, so the group reads as one its
+founder set up. If its spaces can't be written once the account exists, the
+account is deleted again (and its DID ended, as `deleteGroup` does). Members
+hosted here get their confirmation written as the founder does.
 
 ## Who can read a group space
 

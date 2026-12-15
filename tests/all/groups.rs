@@ -222,3 +222,78 @@ async fn bad_members_or_roles_make_no_group() {
         create_group(&s, f, extra.clone()).await.err(400, "InvalidRequest");
     }
 }
+
+/// What a members or meta space holds, without the times records were made.
+async fn shape(s: &TestServer, who: &SpaceClient, group: &str, space_type: &str) -> Vec<(String, J)> {
+    let mut out: Vec<(String, J)> = records(s, who, group, space_type)
+        .await
+        .expect("readable")
+        .into_iter()
+        .map(|(p, mut v)| {
+            if let Some(o) = v.as_object_mut() {
+                o.remove("createdAt");
+            }
+            (p, v)
+        })
+        .collect();
+    out.sort_by(|a, b| a.0.cmp(&b.0));
+    out
+}
+
+/// A group the operator sets up in one call holds exactly the records of
+/// one its founder sets up afterwards through the ordinary methods.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_operator_s_setup_matches_the_founder_s() {
+    let s = spawn().await;
+    let founder = SpaceClient::new(&s, "gsfounder", READER).await;
+    let service = SpaceClient::new(&s, "gsservice", READER).await;
+    let base = json!({"displayName": "Garden Club", "joinPolicy": "approval"});
+
+    let mut whole = base.clone();
+    whole["roles"] = json!([{"id": "billing", "displayName": "Billing"}, {"id": "deployer"}]);
+    whole["members"] = json!([{"did": service.did, "roles": ["member"]}]);
+    let one = create_group(&s, &founder.did, whole).await.ok()["did"].as_str().unwrap().to_string();
+
+    let two = create_group(&s, &founder.did, base).await.ok()["did"].as_str().unwrap().to_string();
+    let me = Auth::Bearer(founder.session_jwt.clone());
+    for (nsid, body) in [
+        ("vlpds.groups.putRole", json!({"group": two, "id": "billing", "displayName": "Billing"})),
+        ("vlpds.groups.putRole", json!({"group": two, "id": "deployer"})),
+        ("vlpds.groups.putMember", json!({"group": two, "member": service.did, "roles": ["member"]})),
+    ] {
+        s.xrpc.post(nsid, &body, &me).await.ok();
+    }
+
+    for space_type in [MEMBERS, META] {
+        assert_eq!(
+            shape(&s, &founder, &one, space_type).await,
+            shape(&s, &founder, &two, space_type).await,
+            "{space_type}"
+        );
+    }
+    assert_eq!(
+        s.get_record(&one, "org.atgrp.declaration", "self").await.ok()["value"],
+        s.get_record(&two, "org.atgrp.declaration", "self").await.ok()["value"]
+    );
+}
+
+/// A group whose spaces can't all be written is not left half made.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_that_fails_midway_is_undone() {
+    let s = TestServer::spawn_with(|c| {
+        c.spaces = true;
+        c.groups = true;
+        c.space_repo_max_records = 5;
+    })
+    .await;
+    let h = handle("grp");
+    let members: Vec<J> =
+        (0..4).map(|i| json!({"did": format!("did:plc:member{i}aaaaaaaaaaaaaaaa"), "roles": ["member"]})).collect();
+    let body = json!({"handle": h, "founder": "did:plc:founder", "members": members});
+    let r = s.xrpc.post("vlpds.admin.createGroup", &body, &Auth::Admin).await;
+    // refused by the members space's write, after the account was made
+    assert!(r.json["message"].as_str().unwrap_or_default().contains("record limit"), "{:?}", r.json);
+    s.xrpc.get("com.atproto.identity.resolveHandle", &[("handle", h.as_str())], &Auth::None).await.err_status(400);
+    let body = json!({"handle": h, "founder": "did:plc:founder"});
+    s.xrpc.post("vlpds.admin.createGroup", &body, &Auth::Admin).await.ok();
+}
