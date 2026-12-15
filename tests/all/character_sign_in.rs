@@ -104,6 +104,50 @@ async fn a_character_signs_in_through_its_owner() {
     assert_eq!(r.body["error"], "invalid_grant");
 }
 
+/// `--auto-consent-clients` never covers a character: its owner still sees
+/// the consent screen, while their own account is approved at once.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_listed_client_still_asks_for_a_character() {
+    let (client_sk, jwk) = client_key();
+    let redirect = "https://app.example.com/callback";
+    let client_id = serve_metadata(|id| confidential_metadata(id, redirect, &jwk)).await;
+    let listed = vlpds::oauth::client::DiscoverableClientId::parse(&client_id, true).unwrap();
+    let s = spawn_with(|c| {
+        c.controlled_accounts = true;
+        c.auto_consent_clients = vec![listed];
+    })
+    .await;
+    let owner = create_account(&s, "autoowner").await;
+    let (_, gob_handle) = character(&s, &owner, "autogob").await;
+    let key = DpopKey::new();
+    let flow = |extra: &[(&str, &str)]| {
+        let mut f = Flow::new(&client_id, redirect, "atproto transition:generic", &key)
+            .with("client_assertion_type", JWT_BEARER)
+            .with("client_assertion", &client_assertion(&client_sk, &client_id, &s.base));
+        for (k, v) in extra {
+            f = f.with(k, v);
+        }
+        f
+    };
+    let mut b = Browser::default();
+    let f = flow(&[("login_hint", &gob_handle)]);
+    let ru = f.request_uri(&s, &pkce(), "c").await;
+    let (_, _, html) = b.authorize(&s, &f, &ru).await;
+    let (st, _, html) = b.sign_in(&s, &ru, &csrf_of(&html), &owner.handle, PASSWORD).await;
+    assert_eq!(st, 200, "{html}");
+    assert!(html.contains("Authorize access") && html.contains("continuing as your character"), "{html}");
+    let f = flow(&[("login_hint", &gob_handle), ("prompt", "none")]);
+    let ru = f.request_uri(&s, &pkce(), "c2").await;
+    let (st, h, _) = b.authorize(&s, &f, &ru).await;
+    assert_eq!(st, 303);
+    assert_eq!(location_params(&h).1["error"], "consent_required");
+
+    // the owner's own account on the same browser: no page
+    let f = flow(&[("login_hint", &owner.handle)]);
+    let ru = f.request_uri(&s, &pkce(), "o").await;
+    code_of(&b.authorize(&s, &f, &ru).await);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn the_owner_picks_without_a_hint_and_a_hint_naming_it_skips_the_chooser() {
     let s = server().await;

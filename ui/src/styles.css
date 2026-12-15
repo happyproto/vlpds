@@ -462,6 +462,13 @@ input.code {
   margin-top: 4px;
   accent-color: var(--accent);
 }
+.captcha {
+  margin: 0 0 14px;
+  min-height: 65px;
+}
+.captcha[hidden] {
+  display: none;
+}
 .row {
   display: flex;
   gap: 10px;
@@ -1215,7 +1222,7 @@ dialog.modal h2 {
   align-items: stretch;
 }
 .affix > input {
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-width: 0;
   border-top-right-radius: 0;
   border-bottom-right-radius: 0;
@@ -1233,7 +1240,7 @@ dialog.modal h2 {
   white-space: nowrap;
 }
 .affix > select {
-  flex: 0 1 auto;
+  flex: none;
   width: auto;
   min-width: 0;
   max-width: 60%;
@@ -3071,6 +3078,24 @@ table.data.rl-side-table td {
 }
 .mig-check.bad .icon {
   color: var(--danger);
+}
+.mig-check .ring {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  border: 2px solid currentColor;
+}
+.mig-check.todo .icon {
+  color: var(--rule);
+}
+.mig-check.todo strong {
+  color: var(--ink2);
+}
+.mig-check.you .icon {
+  color: var(--accent);
+}
+.mig-check.you .ring {
+  background: radial-gradient(currentColor 0 3px, transparent 3.5px);
 }
 .mig-check > div {
   flex: 1;

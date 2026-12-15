@@ -47,6 +47,14 @@ with one and not the other. With it:
   authority is a group hosted here. Any other account gets
   `UnsupportedPolicy`, and a group can use no other policy.
 
+To keep a handle domain for groups, add it (`vlpds admin handle-domain add`) and
+list it in `--group-handle-domains` (`VLPDS_GROUP_HANDLE_DOMAINS`, comma-separated).
+`describeServer` still lists it in `availableUserDomains` and also in
+`vlpds.groupHandleDomains`. The sign-up, OAuth sign-up and move-in pages don't
+offer it for a person's handle, unless it is the only domain, and
+`createAccount`, `vlpds.account.startSignup` and `updateHandle` refuse a
+person's handle under it with `UnsupportedDomain`.
+
 Without it nothing changes. `org.atgrp.*` calls are proxied like any other
 NSID, so people here can still belong to groups hosted elsewhere. The bundled
 `org.atgrp.*` lexicons validate those records either way.
@@ -128,6 +136,8 @@ recorded with it, and the token response says who with `member`.
   email, account deletion, preferences and the default AppView proxy all
   refuse it. `getServiceAuth` and `atproto-proxy` take a role holding the
   whole repo ([Speaking as the group elsewhere](#speaking-as-the-group-elsewhere)).
+- **Never auto-approved.** `--auto-consent-clients` doesn't reach a group's session: the member
+  always sees the consent screen, whatever the client.
 - **Making a group.** `prompt=create` with a scope that asks to act as a group
   (its meta or members space, `include:org.atgrp.authManage*` or
   `authModerate`, or an `org.atgrp` moderation method) shows a page with a

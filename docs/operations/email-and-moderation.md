@@ -199,6 +199,65 @@ input), then `vlpds.account.confirmSignup` with the code, or with no code once t
 `vlpds.account.resendSignupCode` and `vlpds.account.cancelSignup` take the same token.
 `describeServer` says `"vlpds": {"signupEmailConfirmation": true}`.
 
+### A CAPTCHA in place of an invite
+
+`--signup-captcha turnstile|hcaptcha` (`VLPDS_SIGNUP_CAPTCHA`, off) puts a CAPTCHA (Cloudflare
+Turnstile or hCaptcha) on the OAuth sign-up page, `vlpds.account.startSignup`, and createAccount for
+an account moving in. It needs
+`--require-email-confirmation`, `--captcha-site-key` (public) and `--captcha-secret-file` (the
+secret key, for siteverify). On those paths an account with no invite code needs a passed CAPTCHA,
+even with `--invite-required`; one with a code is checked as before, and the CAPTCHA isn't asked.
+createAccount without a DID, the operator, and a sign-in provider's sign-up keep `--invite-required`
+as it is.
+
+The OAuth sign-up page shows the widget in place of the invite field, in a `<div class="captcha">` slot
+for the theme. Without JavaScript the page says to turn it on. The account app's sign-up
+(`/account/signup`) and `/migrate` show it too, with an invite code as the way around it. Those pages
+and the OAuth sign-up page allow the provider's script and frame in their CSP (for hCaptcha also its
+styles), as do the landing page and the rest of the account app, which share the sign-up page's
+bundle. The admin console and the docs don't load it. `vlpds.account.startSignup` takes the widget's token
+as `captchaToken`, and `describeServer` gives `"vlpds": {"signupCaptcha": {"provider", "siteKey"}}`
+for an app that renders the widget itself.
+
+An account moving in calls createAccount with its `did`, service auth from that DID, and the token as
+`captchaToken`. The service auth is checked before the token, so a request without it never reaches
+the provider, and `signup-pending-ip` applies as it does to sign-ups. An account moved in this way
+waits on its email:
+
+- createAccount answers with `"vlpds": {"emailConfirmationRequired": true, "emailSent": true|false}`
+  and mails a confirmation token (`emailSent` is false when the mail limits held it back;
+  requestEmailConfirmation sends another).
+- activateAccount answers 400 `EmailConfirmationRequired` until confirmEmail succeeds. Once it was
+  asked (and the DID document checked out), confirming the email activates the account, whichever
+  of the two came first.
+- It has 7 days to confirm: the account is created with a `deleteAfter` (getSession's
+  `deletionScheduledAt`), and the mail says so. Unconfirmed by then, the move is cancelled: the
+  scheduled-deletion sweep deletes the account, which frees its handle and blobs, even without
+  `--delete-after`. `vlpds_scheduled_deletion_accounts_total{result="unconfirmed"}` counts these,
+  logged as "a move-in never confirmed its email". Confirming clears the `deleteAfter`. Until
+  then, deactivateAccount can only bring the deadline closer, never clear or extend it.
+- Until it's confirmed, the address holds no claim: a sign-up or another move-in may take it. If one
+  does, confirmEmail answers 400 `InvalidRequest` ("already in use"), and the account sets another
+  address with updateEmail and confirms that one.
+
+An account moving in with an invite code works as before.
+
+The token is checked with the provider's siteverify after createAccount's checks and before the
+sign-up is held or mailed. With `--captcha-hostnames` (comma-separated), it passes only when solved
+on one of those pages: list this server's hostname and any site that calls `startSignup` from its own
+page. No token gets 400 `CaptchaRequired`, a failed one 400 `CaptchaFailed`. A provider that can't
+be reached, answers an error, refuses the secret, or calls the request malformed (`bad-request`) gets
+503 `CaptchaUnavailable` ("try again"): the check fails closed. A passkey sign-up's token is checked
+at its first step, once. Accounts the CAPTCHA let in spend `signup-cluster-hour` (50) and
+`signup-cluster-day` (200), counted for the whole cluster as each account is created: when a sign-up
+confirms its email, or when an account moves in ([Rate limits](rate-limits.md#the-buckets)). A
+spent cap answers 429 `RateLimitExceeded`; a sign-up keeps its code and link and can confirm later. `vlpds_signup_captchas_total{result}` counts the
+checks: passed, missing, failed, unavailable.
+
+For a manual run, use the provider's test keys: Turnstile's site key `1x00000000000000000000AA` with
+secret `1x0000000000000000000000000000000AA` always passes, and secret
+`2x0000000000000000000000000000000AA` always fails.
+
 ### Example: Cloudflare Email Service
 
 Cloudflare's Email Sending relay speaks SMTP with an API token as the password. The same token

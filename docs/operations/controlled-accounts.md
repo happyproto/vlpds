@@ -113,7 +113,8 @@ Once the owner has signed in on this device:
 
 With the owner already signed in on the device, a hint naming one of its characters goes straight
 to that character's consent without signing in again. An owner with no characters never sees the
-chooser. The consent screen says "Signed in as @owner, continuing as your character @character".
+chooser. The consent screen says "Signed in as @owner, continuing as your character @character". A
+listed `--auto-consent-clients` app still shows it for a character.
 
 The app's token is the character's (`sub` is its DID); nothing in it, or in `getSession`, names
 the owner. The session records its owner on the server: every refresh checks the owner is still

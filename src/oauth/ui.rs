@@ -10,6 +10,7 @@
 use super::rollup::{self, Line, Row, Tier};
 use super::util::{html_escape as e, sha256};
 use crate::brand::Brand;
+use crate::captcha::{Captcha, Provider};
 use base64::Engine;
 use std::sync::LazyLock;
 
@@ -40,8 +41,8 @@ a{color:var(--accent);text-underline-offset:3px}
 label{display:block;font-size:13.5px;font-weight:600;margin:16px 0 5px}
 input[type=text],input[type=password],input[type=email]{width:100%;padding:10px 12px;border:1px solid var(--rule);border-radius:5px;background:var(--paper);color:var(--ink);font:inherit;font-size:15px}
 .affix{display:flex;align-items:stretch}
-.affix input{border-radius:5px 0 0 5px;min-width:0}
-.affix span,.affix select{display:flex;align-items:center;padding:0 11px;border:1px solid var(--rule);border-left:0;border-radius:0 5px 5px 0;background:var(--sheet);color:var(--ink2);font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13px;white-space:nowrap}
+.affix input{flex:1 1 0;border-radius:5px 0 0 5px;min-width:0}
+.affix span,.affix select{flex:none;max-width:60%;display:flex;align-items:center;padding:0 11px;border:1px solid var(--rule);border-left:0;border-radius:0 5px 5px 0;background:var(--sheet);color:var(--ink2);font-family:"JetBrains Mono",ui-monospace,Menlo,monospace;font-size:13px;white-space:nowrap}
 .hint{color:var(--ink2);font-size:12.5px;margin:5px 0 0}
 .alt{margin:18px 0 0;padding-top:14px;border-top:1px solid var(--rule);font-size:14px;color:var(--ink2)}
 input:focus-visible,button:focus-visible,a:focus-visible{outline:2px solid var(--focus);outline-offset:2px}
@@ -112,6 +113,7 @@ h2{font-size:15px;margin:16px 0 4px}
 button.link{background:none;border:0;padding:0;color:var(--accent);font-weight:600;font-size:inherit;text-decoration:underline;text-underline-offset:3px}
 input.code{font:600 22px/1.2 "JetBrains Mono",ui-monospace,Menlo,monospace;letter-spacing:.3em;text-align:center}
 .links2{display:flex;flex-wrap:wrap;gap:6px 18px;margin-top:6px}
+.captcha{margin:14px 0 0;min-height:65px}
 "#;
 
 static STYLE_HASH: LazyLock<String> = LazyLock::new(|| base64::engine::general_purpose::STANDARD.encode(sha256(STYLE)));
@@ -120,6 +122,10 @@ static STYLE_HASH: LazyLock<String> = LazyLock::new(|| base64::engine::general_p
 /// that follows a form post, so the consent page must allow the client's
 /// redirect_uri origin/scheme.
 pub fn csp(b: &Brand, form_action: &[String]) -> String {
+    csp_styled(b, form_action, "")
+}
+
+fn csp_styled(b: &Brand, form_action: &[String], style_extra: &str) -> String {
     let mut fa = String::from("'self'");
     for s in form_action {
         fa.push(' ');
@@ -127,7 +133,7 @@ pub fn csp(b: &Brand, form_action: &[String]) -> String {
     }
     let brand = b.oauth_style().map(|(_, h)| format!(" 'sha256-{h}'")).unwrap_or_default();
     format!(
-        "default-src 'none'; style-src 'sha256-{}'{brand}; font-src 'self'; img-src 'self' data:; form-action {fa}; frame-ancestors 'none'; base-uri 'none'",
+        "default-src 'none'; style-src 'sha256-{}'{brand}{style_extra}; font-src 'self'; img-src 'self' data:; form-action {fa}; frame-ancestors 'none'; base-uri 'none'",
         *STYLE_HASH
     )
 }
@@ -537,7 +543,8 @@ This browser hasn't signed in here yet, or it was more than 10 minutes ago.</p>"
             "<label for=\"identifier\">Handle or DID</label>\
 <input type=\"text\" id=\"identifier\" name=\"identifier\" value=\"{}\" autocomplete=\"username{}\" autocapitalize=\"none\" spellcheck=\"false\" required{}>\
 <label for=\"password\">Password</label>\
-<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>",
+<input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"current-password\" required{}>\
+<p class=\"hint\"><a href=\"/account/reset\">Forgot your password?</a></p>",
             e(f.identifier),
             if f.passkey.is_some() { " webauthn" } else { "" },
             if f.identifier.is_empty() { " autofocus" } else { "" },
@@ -603,7 +610,23 @@ pub struct SignupForm<'a> {
     pub email: &'a str,
     pub invite_code: &'a str,
     pub invite_required: bool,
+    /// `--signup-captcha`: its widget, in place of the invite code.
+    pub captcha: Option<&'a Captcha>,
     pub error: Option<&'a str>,
+}
+
+/// The widget's slot (`.captcha`), for the theme to place. The provider's
+/// script fills it and adds the token field to the form.
+fn captcha_widget(c: &Captcha) -> String {
+    format!(
+        "<div class=\"captcha\"><div class=\"{}\" data-sitekey=\"{}\"{}></div>\
+<noscript><p class=\"err\">Turn on JavaScript to finish the CAPTCHA and create your account.</p></noscript></div>\
+<script src=\"{}\" async defer></script>",
+        c.provider.widget_class(),
+        e(&c.site_key),
+        c.provider.widget_attrs(),
+        c.provider.script_url()
+    )
 }
 
 fn domain_affix(f: &SignupForm) -> String {
@@ -648,6 +671,9 @@ pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
 <input type=\"text\" id=\"invite\" name=\"invite_code\" value=\"{}\" autocapitalize=\"none\" spellcheck=\"false\" required>",
             e(f.invite_code)
         ));
+    }
+    if let Some(c) = f.captcha {
+        b.push_str(&captcha_widget(c));
     }
     b.push_str(
         "<div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"sign-up\">Create account</button>\
@@ -698,9 +724,23 @@ function(){go.disabled=false;x.hidden=false})})})();";
 static SIGNUP_JS_HASH: LazyLock<String> =
     LazyLock::new(|| base64::engine::general_purpose::STANDARD.encode(sha256(SIGNUP_JS)));
 
-/// [`csp`] plus the sign-up script.
-pub fn csp_signup(b: &Brand, form_action: &[String]) -> String {
-    format!("{}; script-src 'sha256-{}'", csp(b, form_action), *SIGNUP_JS_HASH)
+/// [`csp`] plus the sign-up script (`--signup-methods`) and the CAPTCHA
+/// provider's sources, on the sign-up pages only.
+pub fn csp_signup(b: &Brand, form_action: &[String], script: bool, captcha: Option<Provider>) -> String {
+    let src = captcha.map(|p| format!(" {}", p.sources())).unwrap_or_default();
+    let hcaptcha = captcha == Some(Provider::Hcaptcha);
+    let mut out = csp_styled(b, form_action, if hcaptcha { &src } else { "" });
+    let hash = if script { format!(" 'sha256-{}'", *SIGNUP_JS_HASH) } else { String::new() };
+    if script || captcha.is_some() {
+        out.push_str(&format!("; script-src{hash}{src}"));
+    }
+    if captcha.is_some() {
+        out.push_str(&format!("; frame-src{src}"));
+    }
+    if hcaptcha {
+        out.push_str(&format!("; connect-src{src}"));
+    }
+    out
 }
 
 /// The sign-up page with `--signup-methods`: the providers, then one form
@@ -742,6 +782,9 @@ pub fn signup_methods(br: &Brand, ctx: &Ctx, f: &SignupForm, m: &SignupMethods) 
 <input type=\"text\" id=\"invite\" name=\"invite_code\" value=\"{}\" autocapitalize=\"none\" spellcheck=\"false\" required>",
             e(f.invite_code)
         ));
+    }
+    if let Some(c) = f.captcha {
+        b.push_str(&captcha_widget(c));
     }
     // a plain button, so it's never the form's default (Enter) button
     b.push_str(
@@ -942,6 +985,8 @@ pub struct CheckEmail<'a> {
     pub changing: bool,
     /// Confirmed already (its link): a Continue button.
     pub confirmed: bool,
+    /// The code as typed, kept for another try (a full sign-up cap).
+    pub code: &'a str,
 }
 
 pub fn check_email(br: &Brand, f: &CheckEmail) -> String {
@@ -1001,15 +1046,16 @@ pub fn check_email(br: &Brand, f: &CheckEmail) -> String {
     }
     // not `required`: Confirm with no code carries on once the mailed link
     // confirmed it in another browser
-    b.push_str(
+    b.push_str(&format!(
         "<label for=\"code\">Code</label>\
-<input type=\"text\" id=\"code\" name=\"code\" class=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"9\" spellcheck=\"false\" autofocus>\
+<input type=\"text\" id=\"code\" name=\"code\" class=\"code\" inputmode=\"numeric\" autocomplete=\"one-time-code\" maxlength=\"9\" spellcheck=\"false\" value=\"{}\" autofocus>\
 <p class=\"hint\">The email also has a link that confirms with one click, on any device. If you open it somewhere else, come back here and choose Confirm.</p>\
 <div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"confirm\">Confirm</button></div>\
 <div class=\"alt\">No email? Check your spam folder, or:<div class=\"links2\">\
 <button type=\"submit\" class=\"link\" name=\"action\" value=\"resend\">Resend code</button>\
 <button type=\"submit\" class=\"link\" name=\"action\" value=\"change\">Use a different email</button></div></div></form>",
-    );
+        e(f.code)
+    ));
     page(br, title, &b)
 }
 
@@ -1708,6 +1754,28 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn signup_csp_allows_the_captcha_provider_only_when_asked() {
+        let b = Brand::default();
+        let plain = csp_signup(&b, &[], false, None);
+        assert_eq!(plain, csp(&b, &[]));
+        let t = csp_signup(&b, &[], false, Some(Provider::Turnstile));
+        assert!(
+            t.ends_with("; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"),
+            "{t}"
+        );
+        let both = csp_signup(&b, &[], true, Some(Provider::Turnstile));
+        assert!(
+            both.contains(&format!("; script-src 'sha256-{}' https://challenges.cloudflare.com;", *SIGNUP_JS_HASH)),
+            "{both}"
+        );
+        let h = csp_signup(&b, &[], false, Some(Provider::Hcaptcha));
+        assert!(
+            h.contains("https://*.hcaptcha.com; font-src") && h.contains("connect-src https://hcaptcha.com"),
+            "{h}"
+        );
+    }
+
+    #[test]
     fn signup_offers_a_domain_select_only_with_several() {
         let ctx = Ctx { request_uri: "r", csrf: "c", client_id: "x", loopback: true, server_name: "s" };
         let one = ["pds.test".to_string()];
@@ -1718,6 +1786,7 @@ pub(crate) mod tests {
             email: "",
             invite_code: "",
             invite_required: false,
+            captcha: None,
             error: None,
         };
         let html = signup(&Brand::default(), &ctx, &f("pds.test", &one));
@@ -1797,6 +1866,23 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn an_operator_stylesheet_follows_the_branding_rules_under_the_same_hash() {
+        let css = "main{margin:0 auto}\n.brand>span,.brand>.gh{display:none}";
+        let br = Brand::new(
+            crate::brand::Parts { css: Some(css.as_bytes().to_vec()), ..Default::default() },
+            "https://x.example",
+        )
+        .unwrap();
+        let html = error(&br, "Oops", "x");
+        let st = styles(&html);
+        assert_eq!(st.len(), 2);
+        assert!(st[1].ends_with(&format!("\n{css}")), "{}", st[1]);
+        let policy = csp(&br, &[]);
+        assert!(policy.contains(&format!("style-src 'sha256-{}' 'sha256-{}';", sha(st[0]), sha(st[1]))), "{policy}");
+        assert!(html.contains(&format!("<div class=\"brand\">{MARK}vlpds")), "{html}");
+    }
+
+    #[test]
     fn a_logo_without_a_name_is_labelled_by_the_host() {
         let br = Brand::new(
             crate::brand::Parts { logo: Some(crate::brand::tests::png(4)), ..Default::default() },
@@ -1867,6 +1953,118 @@ pub(crate) mod tests {
         ];
         for (name, html) in pages {
             std::fs::write(dir.join(format!("{name}.html")), html).unwrap();
+        }
+    }
+
+    /// HappyProto's theme on every OAuth page it styles, each with the CSP
+    /// the server sends with it, for `brand/qa.sh`.
+    pub(crate) fn dump_happyproto(br: &Brand, dir: &std::path::Path) {
+        let client_id = "https://skyline.example.com/oauth/client-metadata.json";
+        let ctx = Ctx { request_uri: "urn:x", csrf: "c", client_id, loopback: false, server_name: "HappyProto" };
+        let form = |error, second| LoginForm {
+            action: "/oauth/authorize/sign-in",
+            identifier: "alice.hpy.camp",
+            error,
+            second,
+            passkey: None,
+            providers: &[],
+            step_up: None,
+            owner_hint: false,
+            owner_note: "",
+        };
+        let second = |email_hint| Second {
+            email_hint,
+            totp: email_hint.is_none(),
+            trust_days: 30,
+            passkey: None,
+            flagged: false,
+        };
+        let mut signin = form(None, None);
+        signin.identifier = "";
+        signin.passkey = Some(PasskeyUi { challenge: "abc", rp_id: "pds.happyproto.at", allow: "[]" });
+        let scope = "atproto transition:generic transition:chat.bsky account:email repo:app.bsky.feed.post repo:app.bsky.feed.like blob:image/*";
+        let rows = rollup::rows(&Request { scope, sets: &[], client_id, loopback: false, names: None });
+        // Cloudflare's test site key: the widget shows and always passes.
+        let turnstile = Captcha::new(Provider::Turnstile, "1x00000000000000000000AA", "unused").unwrap();
+        fn signup_form<'a>(error: Option<&'a str>, captcha: Option<&'a Captcha>) -> SignupForm<'a> {
+            SignupForm {
+                handle: "alice",
+                domain: "hpy.camp",
+                domains: &[],
+                email: "alice@example.com",
+                invite_code: "",
+                invite_required: captcha.is_none(),
+                captcha,
+                error,
+            }
+        }
+        let check = CheckEmail {
+            action: "/oauth/authorize/confirm",
+            hidden: String::new(),
+            client: Some((client_id, false)),
+            server_name: "HappyProto",
+            email: "alice@example.com",
+            handle: "alice.hpy.camp",
+            sent: true,
+            error: None,
+            notice: None,
+            changing: false,
+            confirmed: false,
+            code: "",
+        };
+        let app = [String::from("https://skyline.example.com")];
+        let pages = [
+            ("signin", login(br, Some(&ctx), &signin, ""), csp_login(br, &[], false)),
+            (
+                "signin-error",
+                login(br, Some(&ctx), &form(Some("Wrong handle or password."), None), ""),
+                csp_login(br, &[], false),
+            ),
+            (
+                "code-email",
+                login(br, Some(&ctx), &form(None, Some(second(Some("a***@example.com")))), ""),
+                csp_login(br, &[], false),
+            ),
+            ("code-totp", login(br, Some(&ctx), &form(None, Some(second(None))), ""), csp_login(br, &[], false)),
+            (
+                "chooser",
+                chooser(
+                    br,
+                    &ctx,
+                    &[
+                        ("did:plc:abc123".into(), "alice.hpy.camp".into()),
+                        ("did:plc:def456".into(), "bob.hpy.camp".into()),
+                    ],
+                ),
+                csp(br, &[]),
+            ),
+            ("consent", consent(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None, None, &rows), csp(br, &app)),
+            ("signup", signup(br, &ctx, &signup_form(None, None)), csp_signup(br, &[], false, None)),
+            (
+                "signup-error",
+                signup(br, &ctx, &signup_form(Some("That handle is taken."), None)),
+                csp_signup(br, &[], false, None),
+            ),
+            (
+                "signup-captcha",
+                signup(br, &ctx, &signup_form(None, Some(&turnstile))),
+                csp_signup(br, &[], false, Some(Provider::Turnstile)),
+            ),
+            ("check-email", check_email(br, &check), csp(br, &[])),
+            (
+                "recovery-key",
+                recovery_key(br, &ctx, "did:plc:abc123", "alice.hpy.camp", None),
+                csp_recovery_key(br, &[]),
+            ),
+            (
+                "error",
+                error(br, "Something went wrong", "This sign-in link has expired. Go back to the app and try again."),
+                csp(br, &[]),
+            ),
+        ];
+        for (name, html, policy) in pages {
+            std::fs::write(dir.join(format!("{name}.html")), html).unwrap();
+            std::fs::write(dir.join(format!("{name}.csp")), policy).unwrap();
         }
     }
 }

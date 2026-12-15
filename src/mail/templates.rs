@@ -15,23 +15,21 @@ use std::borrow::Cow;
 const LAYOUT: &str = include_str!("layout.html");
 
 /// The reference's defaults (`packages/pds/src/mailer/index.ts`).
-const DEFAULT_LOGO_URL: &str = "https://bsky.social/about/images/email/email_logo_default.png";
 const DEFAULT_MARK_URL: &str = "https://bsky.social/about/images/email/email_mark_dark.png";
 const DEFAULT_HOME_URL: &str = "https://bsky.app";
 const DEFAULT_PRIMARY_COLOR: &str = "#067df7";
 
-const LINK_STYLE: &str = "color:hsl(211, 20%, 53%);text-decoration:none;text-decoration-line:underline;font-family:-apple-system, BlinkMacSystemFont, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif;margin:0px 0px;line-height:1.0;font-size:14px;letter-spacing:0.25px";
+const LINK_STYLE: &str = "color:#595959;text-decoration:none;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace;font-size:12px";
 const PAD_RIGHT: &str = ";padding-right:32px";
-const CODE_STYLE: &str = "display:block;padding:16px;border-radius:8px;border-width:1px;border-style:solid;background-color:hsl(211, 20%, 95.3%);border-color:hsl(211, 20%, 85.89999999999999%);font-size:14px;letter-spacing:0.25px;font-family:monospace;text-transform:uppercase";
-const DETAILS_STYLE: &str = "display:block;padding:16px;border-radius:8px;border-width:1px;border-style:solid;background-color:hsl(211, 20%, 95.3%);border-color:hsl(211, 20%, 85.89999999999999%);font-size:14px;line-height:1.6;letter-spacing:0.25px;margin:0px 0px;color:hsl(211, 24%, 34.2%);font-family:-apple-system, BlinkMacSystemFont, &#x27;Roboto&#x27;, &#x27;Oxygen&#x27;, &#x27;Ubuntu&#x27;, &#x27;Cantarell&#x27;, &#x27;Fira Sans&#x27;, &#x27;Droid Sans&#x27;, &#x27;Helvetica Neue&#x27;, sans-serif";
+const CODE_STYLE: &str = "display:block;padding:20px 16px;border-radius:5px;background-color:#f5f5f5;color:#060606;font-size:24px;line-height:1.2;letter-spacing:4px;text-align:center;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace;text-transform:uppercase";
+const DETAILS_STYLE: &str = "display:block;padding:16px;border-radius:5px;background-color:#f5f5f5;font-size:12px;line-height:1.6;margin:0px 0px;color:#060606;font-family:&#x27;Space Mono&#x27;, ui-monospace, &#x27;SF Mono&#x27;, Menlo, Consolas, monospace";
 
 /// The reference's `BrandingConfig`; unset fields take its defaults.
 #[derive(Clone, Debug, Default)]
 pub struct Branding {
     pub name: Option<String>,
     pub home_url: Option<String>,
-    /// Header logo and footer mark: the reference uses one logo for both
-    /// once it is set.
+    /// The square mark beside the name in the header.
     pub logo_url: Option<String>,
     pub primary_color: Option<String>,
     /// Drops confirm-email's "click here" link to bsky.app/intent/verify-email.
@@ -75,6 +73,9 @@ pub enum Email<'a> {
     },
     ConfirmEmail {
         token: &'a str,
+        /// An account moving in: the days it has to confirm before the move
+        /// is cancelled.
+        move_in_days: Option<u64>,
     },
     /// Also sent to turn email 2FA off.
     UpdateEmail {
@@ -182,7 +183,7 @@ impl Email<'_> {
         match *self {
             Email::ResetPassword { token, .. }
             | Email::DeleteAccount { token }
-            | Email::ConfirmEmail { token }
+            | Email::ConfirmEmail { token, .. }
             | Email::UpdateEmail { token }
             | Email::PlcOperation { token }
             | Email::SignInAuthFactor { token, .. }
@@ -217,8 +218,8 @@ impl Email<'_> {
         let token = self.token();
         let t = esc(token);
         let color = esc(b.primary_color.as_deref().unwrap_or(DEFAULT_PRIMARY_COLOR));
-        let at_handle = |h: &str| {
-            format!("<span\n                        style='color:{color}'\n                      >@<!-- -->{}<!-- -->.</span>", esc(h))
+        let at_handle = |h: &str, end: &str| {
+            format!("<span\n                        style='color:{color}'\n                      >@<!-- -->{}<!-- -->{end}</span>", esc(h))
         };
         let change_pw = format!("{}/.well-known/change-password", public_url.trim_end_matches('/'));
         let verify_link = format!("https://bsky.app/intent/verify-email?code={token}");
@@ -229,7 +230,7 @@ impl Email<'_> {
             Email::ResetPassword { handle, .. } => Slots {
                 title: "Reset password",
                 preheader: format!("We received a request to reset the password for the account @{handle}."),
-                intro: format!("We received a request to reset the password for the account<!-- -->\n                      {}", at_handle(handle)),
+                intro: format!("We received a request to reset the password for the account<!-- -->\n                      {}", at_handle(handle, ".")),
                 intro_style: "",
                 outro: "To choose a new password, please enter the code above in\n                      the app along with your new password.".into(),
                 outro_style: "",
@@ -246,7 +247,7 @@ impl Email<'_> {
                 intro_txt: "To permanently delete your account, please enter the code below in the app along with your password.".into(),
                 outro_txt: "👉 If you didn't request an account deletion, you should update your password immediately.".into(),
             },
-            Email::ConfirmEmail { .. } => {
+            Email::ConfirmEmail { move_in_days, .. } => {
                 let (link, link_txt) = if b.disable_confirmation_link {
                     (String::new(), String::new())
                 } else {
@@ -258,14 +259,17 @@ impl Email<'_> {
                         format!(" or open {verify_link}"),
                     )
                 };
+                let move_in = move_in_days.map(|d| {
+                    format!("Confirm within {d} days to finish moving your account here. If you don't, the move is cancelled and the copy on this server is deleted. If you've already pointed your account at this server, confirm now, or you'll lose access until you move it back.")
+                });
                 Slots {
                     title: "Confirm your email",
                     preheader: format!("{token} is your verification code."),
-                    intro: format!("To confirm this email for your account, please enter the\n                      code below in the app{link}."),
+                    intro: format!("To confirm this email for your account, please enter the\n                      code below in the app{link}.{}", move_in.as_deref().map(esc).map(|m| format!(" {m}")).unwrap_or_default()),
                     intro_style: PAD_RIGHT,
                     outro: "If you didn&#x27;t request an email confirmation, you can\n                      safely ignore this email.".into(),
                     outro_style: "",
-                    intro_txt: format!("To confirm this email for your account, please enter the code below in the app{link_txt}."),
+                    intro_txt: format!("To confirm this email for your account, please enter the code below in the app{link_txt}.{}", move_in.as_deref().map(|m| format!(" {m}")).unwrap_or_default()),
                     outro_txt: "If you didn't request an email confirmation, you can safely ignore this email.".into(),
                 }
             }
@@ -293,8 +297,8 @@ impl Email<'_> {
                 let (who, who_txt) = match handle {
                     Some(h) => (
                         format!(
-                            "the account<!-- -->\n                        <span\n                          style='color:hsl(211, 99%, 53%)'\n                        >@<!-- -->{}<!-- -->.</span>",
-                            esc(h)
+                            "the account<!-- -->\n                        {}",
+                            at_handle(h, ".")
                         ),
                         format!("the account @{h}."),
                     ),
@@ -319,7 +323,7 @@ impl Email<'_> {
                 Slots {
                     title: "New sign-in",
                     preheader: format!("Your account @{handle} was signed in to from a new device."),
-                    intro: format!("Your account<!-- -->\n                      {}<!-- -->\n                      was just signed in to from a device or browser it hasn&#x27;t used before.", at_handle(handle)),
+                    intro: format!("Your account<!-- -->\n                      {}<!-- -->\n                      was just signed in to from a device or browser it hasn&#x27;t used before.", at_handle(handle, "")),
                     intro_style: PAD_RIGHT,
                     outro: format!(
                         "If this was you, there&#x27;s nothing to do. If it wasn&#x27;t,<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >change your password</a>\n                      <!-- -->right away. You can see your recent sign-ins, or turn\n                      these emails off, on your account&#x27;s<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >Security page.</a>",
@@ -336,7 +340,7 @@ impl Email<'_> {
                 Slots {
                     title: "Sign-in settings changed",
                     preheader: format!("How your account @{handle} signs in has changed."),
-                    intro: format!("How your account<!-- -->\n                      {}<!-- -->\n                      signs in has changed:", at_handle(handle)),
+                    intro: format!("How your account<!-- -->\n                      {}<!-- -->\n                      signs in has changed:", at_handle(handle, "")),
                     intro_style: PAD_RIGHT,
                     outro: format!(
                         "If this was you, there&#x27;s nothing to do. If it wasn&#x27;t,<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >change your password</a>\n                      <!-- -->right away and check your account&#x27;s<!-- -->\n                      <a\n                        href='{}'\n                        style='{LINK_STYLE}'\n                        target='_blank'\n                      >Security page.</a>",
@@ -353,7 +357,7 @@ impl Email<'_> {
                 preheader: format!("{code} is your code to finish creating @{handle}."),
                 intro: format!(
                     "To finish creating your account<!-- -->\n                      {}<!-- -->\n                      enter this code on the sign-up page, or<!-- -->\n                      <a\n                        href='{}'\n                        style='color:{color};text-decoration:none;text-decoration-line:underline;font-size:16px;letter-spacing:0.25px'\n                        target='_blank'\n                      >confirm with one click</a>.",
-                    at_handle(handle),
+                    at_handle(handle, ","),
                     esc(link)
                 ),
                 intro_style: PAD_RIGHT,
@@ -412,8 +416,7 @@ impl Email<'_> {
 
         let name = b.service_name(public_url);
         let home = b.home_url.as_deref().unwrap_or(DEFAULT_HOME_URL);
-        let logo = b.logo_url.as_deref().unwrap_or(DEFAULT_LOGO_URL);
-        let mark = b.logo_url.as_deref().unwrap_or(DEFAULT_MARK_URL);
+        let logo = b.logo_url.as_deref().unwrap_or(DEFAULT_MARK_URL);
         let footer_links: String = b
             .links
             .iter()
@@ -444,7 +447,6 @@ impl Email<'_> {
             "service_name" => Some(esc(&name)),
             "home_url" => Some(esc(home)),
             "logo_url" => Some(esc(logo)),
-            "mark_url" => Some(esc(mark)),
             "footer_links" => Some(Cow::Borrowed(footer_links.as_str())),
             _ => None,
         });
@@ -624,7 +626,7 @@ mod tests {
         vec![
             Email::ResetPassword { handle, token: TOKEN },
             Email::DeleteAccount { token: TOKEN },
-            Email::ConfirmEmail { token: TOKEN },
+            Email::ConfirmEmail { token: TOKEN, move_in_days: None },
             Email::UpdateEmail { token: TOKEN },
             Email::PlcOperation { token: TOKEN },
             Email::SignInAuthFactor { handle: Some(handle), token: TOKEN },
@@ -661,7 +663,6 @@ mod tests {
             assert!(r.html.contains(&format!(">{title}</h1>")), "{subject}");
             assert!(r.html.contains(&format!(">{TOKEN}</code>")), "{subject}");
             assert!(r.html.contains("alt='pds.example.com PDS'"), "{subject}");
-            assert!(r.html.contains(&format!("src='{DEFAULT_LOGO_URL}'")));
             assert!(r.html.contains(&format!("src='{DEFAULT_MARK_URL}'")));
             assert!(r.html.contains(&format!("href='{DEFAULT_HOME_URL}'")));
             assert!(r.text.starts_with(title), "{}", r.text);
@@ -678,10 +679,10 @@ mod tests {
         assert!(r.text.contains("We received a request to reset the password for the account @alice.test."));
         assert!(r.html.contains(">@<!-- -->alice.test<!-- -->.</span>"));
         assert!(r.html.contains("style='color:#067df7'"));
-        let r = Email::ConfirmEmail { token: TOKEN }.render(&b, URL);
+        let r = Email::ConfirmEmail { token: TOKEN, move_in_days: None }.render(&b, URL);
         assert!(r.html.contains("href='https://bsky.app/intent/verify-email?code=ABCDE-12345'"));
         assert!(r.html.contains("content='ABCDE-12345 is your verification code.'"));
-        let r = Email::ConfirmEmail { token: TOKEN }
+        let r = Email::ConfirmEmail { token: TOKEN, move_in_days: None }
             .render(&Branding { disable_confirmation_link: true, ..Default::default() }, URL);
         assert!(!r.html.contains("verify-email"));
         assert!(r.text.contains("please enter the code below in the app."), "{}", r.text);
@@ -692,6 +693,32 @@ mod tests {
             .contains("We received a sign-in request for the account @alice.test. Use the code below to sign in."));
         let r = Email::SignInAuthFactor { handle: None, token: TOKEN }.render(&b, URL);
         assert!(r.text.contains("We received a sign-in request for your account. Use"));
+    }
+
+    #[test]
+    fn handle_punctuation_and_color() {
+        let b = Branding { primary_color: Some("#042e3a".into()), ..Default::default() };
+        let r = Email::ConfirmSignup { handle: "alice.test", code: "123456", link: "https://pds.example.com/c" }
+            .render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- -->,</span>"), "{}", r.html);
+        let r = Email::SignInAlert {
+            handle: "alice.test",
+            device: "Firefox on macOS",
+            ip: "192.0.2.1",
+            method: "",
+            at: "now",
+        }
+        .render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- --></span>"), "{}", r.html);
+        let r = Email::SecurityChange { handle: "alice.test", what: "A passkey was added.", at: "now" }.render(&b, URL);
+        assert!(r.html.contains(">@<!-- -->alice.test<!-- --></span>"), "{}", r.html);
+        let r = Email::SignInAuthFactor { handle: Some("alice.test"), token: TOKEN }.render(&b, URL);
+        assert!(
+            r.html.contains("style='color:#042e3a'\n                      >@<!-- -->alice.test<!-- -->.</span>"),
+            "{}",
+            r.html
+        );
+        assert!(!r.html.contains("hsl(211, 99%, 53%)"));
     }
 
     #[test]

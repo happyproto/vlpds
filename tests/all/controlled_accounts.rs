@@ -400,3 +400,17 @@ async fn a_controller_on_another_server_uses_service_auth() {
     write(&here, &g_auth, &g1, "app.bsky.feed.post").await.err(403, "ScopeMissingError");
     here.xrpc.post("com.atproto.server.createAppPassword", &json!({"name": "x"}), &g_auth).await.client_err();
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn a_group_handle_domain_is_refused_for_a_character() {
+    let s = TestServer::spawn_with(|c| {
+        c.controlled_accounts = true;
+        c.group_handle_domains = vec!["groups.vlpds.test".into()];
+    })
+    .await;
+    vlpds::handle_domains::add(&s.app.handle_domains, &s.app.store, "groups.vlpds.test", "test").await.unwrap();
+    let ctrl = s.create_account("gctrl").await;
+    let body = json!({"handle": format!("{}.groups.vlpds.test", unique_name("gchar"))});
+    s.xrpc.post("vlpds.account.createControlledAccount", &body, &ctrl.auth()).await.err(400, "UnsupportedDomain");
+    create(&s, &ctrl.auth(), "gchar").await.ok();
+}

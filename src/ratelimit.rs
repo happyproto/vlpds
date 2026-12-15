@@ -473,9 +473,42 @@ limit!(
     20
 );
 
+// --signup-captcha: a passed CAPTCHA stands in for an invite, so these
+// bound how many such sign-ups the whole cluster takes ([`mail_budget`]'s
+// counters, one object each).
+limit!(
+    SIGNUP_CLUSTER_HOUR,
+    54,
+    "signup-cluster-hour",
+    Cluster,
+    "sign-ups let in by a CAPTCHA in place of an invite (--signup-captcha), the whole cluster",
+    HOUR,
+    50
+);
+limit!(
+    SIGNUP_CLUSTER_DAY,
+    55,
+    "signup-cluster-day",
+    Cluster,
+    "sign-ups let in by a CAPTCHA in place of an invite (--signup-captcha), the whole cluster",
+    DAY,
+    200
+);
+
+// --groups: each group is an account, with its spaces and records.
+limit!(
+    GROUP_CREATE_ACCOUNT_DAY,
+    56,
+    "group-create-account-day",
+    Did,
+    "groups one account founds (vlpds.groups.createGroup, the OAuth create-group page); the operator's vlpds.admin.createGroup is exempt",
+    DAY,
+    3
+);
+
 pub const DEFAULT_MAIL_DAILY_BUDGET: u32 = 900;
 
-pub const BUILTIN: [&Limit; 54] = [
+pub const BUILTIN: [&Limit; 57] = [
     &GLOBAL_IP,
     &GET_REPO,
     &CREATE_SESSION_DAY,
@@ -530,6 +563,9 @@ pub const BUILTIN: [&Limit; 54] = [
     &SIGNUP_PENDING_IP,
     &SIGNUP_MAIL_ADDRESS,
     &GROUP_INVITE_MAIL,
+    &SIGNUP_CLUSTER_HOUR,
+    &SIGNUP_CLUSTER_DAY,
+    &GROUP_CREATE_ACCOUNT_DAY,
 ];
 
 /// A confidential client's backend calls these for all of its users from
@@ -1138,6 +1174,8 @@ pub struct Limiter {
     pub mail_daily_budget: u32,
     pub mail_budget: mail_budget::Budget,
     mail_budget_started: std::sync::atomic::AtomicBool,
+    /// `signup-cluster-hour` and `signup-cluster-day`.
+    pub signup_budgets: [mail_budget::Budget; 2],
 }
 
 #[derive(Clone, Debug, Default, Serialize, Deserialize)]
@@ -1182,8 +1220,12 @@ impl Limiter {
             rejections: Rejections::default(),
             runtime: runtime::Runtime::default(),
             mail_daily_budget: cfg.mail_daily_budget,
-            mail_budget: mail_budget::Budget::default(),
+            mail_budget: mail_budget::Budget::new(mail_budget::MAIL),
             mail_budget_started: Default::default(),
+            signup_budgets: [
+                mail_budget::Budget::new(mail_budget::SIGNUP_HOUR),
+                mail_budget::Budget::new(mail_budget::SIGNUP_DAY),
+            ],
         }
     }
 
@@ -1207,13 +1249,15 @@ impl Limiter {
         let policy = self.policy();
         let st = self.runtime.status();
         let mut top = self.counters.top(&policy, top, now);
-        let spec = policy.builtin(&MAIL_CLUSTER_DAY);
-        if let Some(used) = self.mail_budget.last().map(|s| s.used_in(spec.window_ms, now)).filter(|u| *u > 0) {
-            let reset_ms = mail_budget::window_start(spec.window_ms, now) + spec.window_ms;
-            top.insert(
-                spec.name.to_string(),
-                vec![Consumer { key: CLUSTER_KEY.into(), used, limit: Some(spec.points), reset_ms }],
-            );
+        for (l, budget) in self.cluster_budgets() {
+            let spec = policy.builtin(l);
+            if let Some(used) = budget.last().map(|s| s.used_in(spec.window_ms, now)).filter(|u| *u > 0) {
+                let reset_ms = mail_budget::window_start(spec.window_ms, now) + spec.window_ms;
+                top.insert(
+                    spec.name.to_string(),
+                    vec![Consumer { key: CLUSTER_KEY.into(), used, limit: Some(spec.points), reset_ms }],
+                );
+            }
         }
         NodeSnapshot {
             node: node.to_string(),
@@ -1296,6 +1340,60 @@ impl Limiter {
 }
 
 impl Limiter {
+    pub(crate) fn signups_capped(&self) -> bool {
+        self.cfg.signup_captcha.is_some()
+    }
+
+    fn cluster_budgets(&self) -> [(&'static Limit, &mail_budget::Budget); 3] {
+        let [hour, day] = &self.signup_budgets;
+        [(&MAIL_CLUSTER_DAY, &self.mail_budget), (&SIGNUP_CLUSTER_HOUR, hour), (&SIGNUP_CLUSTER_DAY, day)]
+    }
+
+    /// An account let in by a CAPTCHA, as it's created, spends
+    /// `signup-cluster-hour` and `signup-cluster-day`, counted in the bucket
+    /// like `mail-cluster-day`. A spent day refuses before the hour is
+    /// touched. No override or bypass applies. A store error lets it
+    /// through (counted, logged).
+    pub async fn consume_cluster_signup(
+        &self,
+        store: &vlsync_store::store::Store,
+        route: &str,
+    ) -> Result<(), XrpcError> {
+        let policy = self.policy();
+        if !self.enabled_by_flag || !policy.enabled {
+            return Ok(());
+        }
+        let now = now_ms();
+        let [hour, day] = &self.signup_budgets;
+        let day_spec = policy.builtin(&SIGNUP_CLUSTER_DAY);
+        if day_spec.enabled {
+            match day.used(store, day_spec.window_ms, now).await {
+                Ok(used) if used >= day_spec.points => return Err(self.cluster_refusal(day_spec, route, now)),
+                Ok(_) => {}
+                Err(e) => cluster_budget_error(day_spec, &e),
+            }
+        }
+        for (l, budget) in [(&SIGNUP_CLUSTER_HOUR, hour), (&SIGNUP_CLUSTER_DAY, day)] {
+            let spec = policy.builtin(l);
+            if !spec.enabled {
+                continue;
+            }
+            match budget.spend(store, spec.points, spec.window_ms, now).await {
+                Ok(mail_budget::Spend::Spent(_)) => {}
+                Ok(mail_budget::Spend::Exhausted(_)) => return Err(self.cluster_refusal(spec, route, now)),
+                Err(e) => cluster_budget_error(spec, &e),
+            }
+        }
+        Ok(())
+    }
+
+    fn cluster_refusal(&self, spec: &Spec, route: &str, now: u64) -> XrpcError {
+        self.rejections.record(&spec.name, route, now);
+        crate::metrics::RATE_LIMITED.inc();
+        tracing::warn!(bucket = %spec.name, route, "sign-up refused: {} is spent", spec.name);
+        exceeded_error()
+    }
+
     /// Sets the gauges from the budget object as last read.
     pub(crate) fn publish_mail_budget(&self) {
         let policy = self.policy();
@@ -1437,6 +1535,11 @@ tokio::task_local! {
     static CTX: RefCell<Ctx>;
     /// Set by [`unlimited`]: a request [`layer`] was never going to see.
     static UNLIMITED: ();
+}
+
+fn cluster_budget_error(spec: &Spec, e: &object_store::Error) {
+    crate::metrics::SIGNUP_CLUSTER_BUDGET_ERRORS.inc();
+    tracing::warn!("{} unavailable, signing up without spending it: {e}", spec.name);
 }
 
 fn exceeded_error() -> XrpcError {
@@ -1801,6 +1904,105 @@ mod tests {
         for _ in 0..=MAIL_RECIPIENT_HOUR.points {
             assert!(spend(&off, "did:plc:a").is_ok());
         }
+    }
+
+    /// Every request fails, as a store that can't be reached.
+    #[derive(Debug)]
+    struct Unreachable;
+
+    impl std::fmt::Display for Unreachable {
+        fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+            write!(f, "Unreachable")
+        }
+    }
+
+    fn refused<T>() -> object_store::Result<T> {
+        Err(object_store::Error::Generic { store: "unreachable", source: "connection refused".into() })
+    }
+
+    #[async_trait::async_trait]
+    impl object_store::ObjectStore for Unreachable {
+        async fn put_opts(
+            &self,
+            _: &object_store::path::Path,
+            _: object_store::PutPayload,
+            _: object_store::PutOptions,
+        ) -> object_store::Result<object_store::PutResult> {
+            refused()
+        }
+        async fn put_multipart_opts(
+            &self,
+            _: &object_store::path::Path,
+            _: object_store::PutMultipartOptions,
+        ) -> object_store::Result<Box<dyn object_store::MultipartUpload>> {
+            refused()
+        }
+        async fn get_opts(
+            &self,
+            _: &object_store::path::Path,
+            _: object_store::GetOptions,
+        ) -> object_store::Result<object_store::GetResult> {
+            refused()
+        }
+        fn delete_stream(
+            &self,
+            _: futures::stream::BoxStream<'static, object_store::Result<object_store::path::Path>>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::path::Path>> {
+            Box::pin(futures::stream::once(async { refused() }))
+        }
+        fn list(
+            &self,
+            _: Option<&object_store::path::Path>,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::ObjectMeta>> {
+            Box::pin(futures::stream::once(async { refused() }))
+        }
+        fn list_with_offset(
+            &self,
+            _: Option<&object_store::path::Path>,
+            _: &object_store::path::Path,
+        ) -> futures::stream::BoxStream<'static, object_store::Result<object_store::ObjectMeta>> {
+            Box::pin(futures::stream::once(async { refused() }))
+        }
+        async fn list_with_delimiter(
+            &self,
+            _: Option<&object_store::path::Path>,
+        ) -> object_store::Result<object_store::ListResult> {
+            refused()
+        }
+        async fn copy_opts(
+            &self,
+            _: &object_store::path::Path,
+            _: &object_store::path::Path,
+            _: object_store::CopyOptions,
+        ) -> object_store::Result<()> {
+            refused()
+        }
+    }
+
+    #[tokio::test]
+    async fn signup_caps_let_sign_ups_through_when_the_bucket_cant_be_read() {
+        let l = Limiter::new(&crate::server::Config::default());
+        let store = vlsync_store::store::Store { raw: Arc::new(Unreachable), prefix: "t".into(), latency: None };
+        let errors = crate::metrics::SIGNUP_CLUSTER_BUDGET_ERRORS.get();
+        assert!(l.consume_cluster_signup(&store, "t").await.is_ok());
+        // the day's read, then each spend
+        assert_eq!(crate::metrics::SIGNUP_CLUSTER_BUDGET_ERRORS.get() - errors, 3);
+    }
+
+    #[tokio::test]
+    async fn a_spent_day_leaves_the_hour_alone() {
+        let l = Limiter::new(&crate::server::Config::default());
+        let store = vlsync_store::store::Store::memory(None);
+        let [hour, day] = &l.signup_budgets;
+        let now = now_ms();
+        for _ in 0..SIGNUP_CLUSTER_DAY.points {
+            day.spend(&store, SIGNUP_CLUSTER_DAY.points, DAY, now).await.unwrap();
+        }
+        let e = l.consume_cluster_signup(&store, "t").await.unwrap_err();
+        assert_eq!(e.error, "RateLimitExceeded");
+        assert_eq!(hour.used(&store, HOUR, now).await.unwrap(), 0);
+        let refused: Vec<String> = l.rejections.snapshot(now).into_iter().map(|r| r.limiter).collect();
+        assert_eq!(refused, [SIGNUP_CLUSTER_DAY.name]);
     }
 
     /// A forwarding peer's [`ClientIp`] wins over the TCP peer (the

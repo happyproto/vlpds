@@ -8,6 +8,7 @@ pub mod backlinks;
 pub mod brand;
 pub mod build;
 pub mod caches;
+pub mod captcha;
 pub mod chan;
 pub mod cli;
 pub mod cluster;
