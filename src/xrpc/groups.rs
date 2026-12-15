@@ -42,6 +42,98 @@ pub(crate) struct NewGroup {
     pub join_policy: Option<String>,
     /// Whether anyone may read the meta space (default true).
     pub public_read: Option<bool>,
+    /// Roles beside `admin` and `member` (the operator's only).
+    pub roles: Vec<model::Role>,
+    /// Members beside the founder, or the founder with other roles that
+    /// keep `admin` (the operator's only).
+    pub members: Vec<NewMember>,
+}
+
+#[derive(Clone, Debug, Deserialize)]
+pub(crate) struct NewMember {
+    pub did: String,
+    pub roles: Vec<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct RoleIn {
+    id: String,
+    display_name: Option<String>,
+    description: Option<String>,
+    #[serde(default)]
+    default: bool,
+    #[serde(default)]
+    permissions: Vec<String>,
+    #[serde(default)]
+    can_assign: Vec<String>,
+}
+
+impl From<RoleIn> for model::Role {
+    fn from(r: RoleIn) -> model::Role {
+        model::Role {
+            id: r.id,
+            display_name: r.display_name,
+            description: r.description,
+            default: r.default,
+            permissions: r.permissions,
+            can_assign: r.can_assign,
+        }
+    }
+}
+
+/// The group's roles and memberships: the built-in roles with `extra`, and
+/// the founder as `admin` and `member` unless `members` names them.
+fn roster(
+    founder: &str,
+    extra: Vec<model::Role>,
+    members: Vec<NewMember>,
+) -> XResult<(Vec<model::Role>, Vec<(String, Vec<String>)>)> {
+    let bad = |m: String| XrpcError::bad("InvalidRequest", m);
+    let mut roles: Vec<model::Role> = model::default_roles().into_values().collect();
+    for r in extra {
+        if !model::valid_role_id(&r.id) {
+            return Err(bad(format!("Invalid role ID: {}", r.id)));
+        }
+        if roles.iter().any(|x| x.id == r.id) {
+            return Err(bad(format!("Duplicate role: {}", r.id)));
+        }
+        roles.push(r);
+    }
+    let known = |id: &str| roles.iter().any(|r| r.id == id);
+    for r in &roles {
+        if let Some(a) = r.can_assign.iter().find(|a| *a != model::EVERY && !known(a)) {
+            return Err(bad(format!("Role {} can assign an unknown role: {a}", r.id)));
+        }
+    }
+    let mut seen = std::collections::HashSet::new();
+    if let Some(m) = members.iter().find(|m| !seen.insert(m.did.as_str())) {
+        return Err(bad(format!("Duplicate member: {}", m.did)));
+    }
+    let mut out = vec![(founder.to_string(), vec!["admin".to_string(), "member".to_string()])];
+    for m in members {
+        if !vlatproto::syntax::valid_did(&m.did) {
+            return Err(bad(format!("Invalid DID: {}", m.did)));
+        }
+        if m.roles.is_empty() {
+            return Err(bad(format!("No roles for {}", m.did)));
+        }
+        if let Some(r) = m.roles.iter().find(|r| !known(r)) {
+            return Err(bad(format!("Unknown role for {}: {r}", m.did)));
+        }
+        let mut held = m.roles;
+        held.sort();
+        held.dedup();
+        if m.did == founder {
+            if !held.iter().any(|r| r == "admin") {
+                return Err(bad("The founder must keep admin".into()));
+            }
+            out[0].1 = held;
+            continue;
+        }
+        out.push((m.did, held));
+    }
+    Ok((roles, out))
 }
 
 /// A record the group writes: `$type` set, checked against its lexicon.
@@ -109,12 +201,15 @@ pub(crate) async fn create_group(app: &App, g: NewGroup) -> XResult<(String, Str
     let now = vlatproto::events::now_rfc3339();
     // every record is encoded (and checked) before the account exists
     let meta_writes = vec![create(ABOUT, "self", about)?, create(CONFIG, "self", json!({"joinPolicy": join_policy}))?];
+    let (roles, members) = roster(&g.founder, g.roles, g.members)?;
     let mut members_writes = Vec::new();
-    for (id, role) in model::default_roles() {
-        members_writes.push(create(ROLE, &id, role.to_record())?);
+    for role in &roles {
+        members_writes.push(create(ROLE, &role.id, role.to_record())?);
     }
-    let founder = Membership { roles: vec!["admin".into(), "member".into()], created_at: now.clone() };
-    members_writes.push(create(MEMBERSHIP, &did_to_record_key(&g.founder), founder.to_record())?);
+    for (member, held) in &members {
+        let m = Membership { roles: held.clone(), created_at: now.clone() };
+        members_writes.push(create(MEMBERSHIP, &did_to_record_key(member), m.to_record())?);
+    }
     let mut genesis = Vec::new();
     if public_read {
         // discovery only: a private group stays undeclared
@@ -155,8 +250,10 @@ pub(crate) async fn create_group(app: &App, g: NewGroup) -> XResult<(String, Str
             e.message
         )));
     }
-    // the founder's side of their membership, when their account is here
-    super::groups_member::confirm_if_here(app, &g.founder, &did).await;
+    // each member's side of their membership, when their account is here
+    for (member, _) in &members {
+        super::groups_member::confirm_if_here(app, member, &did).await;
+    }
     Ok((did, acct.handle))
 }
 
@@ -169,6 +266,10 @@ struct CreateGroupIn {
     description: Option<String>,
     join_policy: Option<String>,
     public_read: Option<bool>,
+    #[serde(default)]
+    roles: Vec<RoleIn>,
+    #[serde(default)]
+    members: Vec<NewMember>,
     reason: Option<String>,
     actor: Option<String>,
 }
@@ -193,6 +294,8 @@ async fn admin_create_group(
             description: inp.description,
             join_policy: inp.join_policy,
             public_read: inp.public_read,
+            roles: inp.roles.into_iter().map(Into::into).collect(),
+            members: inp.members,
         },
     )
     .await?;

@@ -168,3 +168,57 @@ async fn an_account_cannot_use_the_group_policy() {
         json!({"spaceType": "com.example.x", "skey": "a", "policy": {"$type": "org.atgrp.policy", "grants": []}});
     a.post("com.atproto.space.createSpace", body).await.err(400, "UnsupportedPolicy");
 }
+
+/// The operator makes a group with its first members and roles in place,
+/// with nobody signed in.
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn the_operator_makes_a_group_with_members_and_roles() {
+    let s = spawn().await;
+    let founder = SpaceClient::new(&s, "gmfounder", READER).await;
+    let service = SpaceClient::new(&s, "gmservice", READER).await;
+    let roles = json!([
+        {"id": "billing", "displayName": "Billing"},
+        {"id": "deployer", "permissions": [], "canAssign": []},
+    ]);
+    let members = json!([
+        {"did": founder.did, "roles": ["admin", "billing", "member"]},
+        {"did": service.did, "roles": ["member"]},
+    ]);
+    let g = create_group(&s, &founder.did, json!({"joinPolicy": "approval", "roles": roles, "members": members}))
+        .await
+        .ok();
+    let group = g["did"].as_str().unwrap().to_string();
+
+    let records = records(&s, &service, &group, MEMBERS).await.expect("a member reads members");
+    let rec = |p: &str| records.iter().find(|(x, _)| x == p).map(|(_, v)| v.clone());
+    assert_eq!(
+        rec(&format!("org.atgrp.membership/{}", founder.did)).unwrap()["roles"],
+        json!(["admin", "billing", "member"])
+    );
+    assert_eq!(rec(&format!("org.atgrp.membership/{}", service.did)).unwrap()["roles"], json!(["member"]));
+    let billing = rec("org.atgrp.role/billing").unwrap();
+    assert_eq!(billing["displayName"], "Billing");
+    assert!(billing.get("default").is_none());
+    assert!(rec("org.atgrp.role/deployer").unwrap().get("default").is_none());
+    assert_eq!(rec("org.atgrp.role/member").unwrap()["default"], true);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn bad_members_or_roles_make_no_group() {
+    let s = spawn().await;
+    let f = "did:plc:founder";
+    let cases = [
+        json!({"members": [{"did": f, "roles": ["member"]}]}),
+        json!({"members": [{"did": "did:plc:other", "roles": ["owner"]}]}),
+        json!({"members": [{"did": "not a did", "roles": ["member"]}]}),
+        json!({"members": [{"did": "did:plc:other", "roles": []}]}),
+        json!({"members": [{"did": "did:plc:other", "roles": ["member"]}, {"did": "did:plc:other", "roles": ["member"]}]}),
+        json!({"roles": [{"id": "admin"}]}),
+        json!({"roles": [{"id": "Bill"}]}),
+        json!({"roles": [{"id": "billing"}, {"id": "billing"}]}),
+        json!({"roles": [{"id": "billing", "canAssign": ["owner"]}]}),
+    ];
+    for extra in cases {
+        create_group(&s, f, extra.clone()).await.err(400, "InvalidRequest");
+    }
+}
