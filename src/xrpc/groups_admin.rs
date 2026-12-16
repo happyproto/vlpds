@@ -294,7 +294,7 @@ async fn delete_group(State(app): AppState, req: Request) -> XResult<Response> {
 /// Ends `did` in the directory when its DID document names this server and
 /// lists only this server's and its operator's rotation keys: with a
 /// steward's recovery key on it, it is theirs to bring back elsewhere.
-async fn tombstone_if_ours(app: &App, did: &str) -> XResult<bool> {
+pub(super) async fn tombstone_if_ours(app: &App, did: &str) -> XResult<bool> {
     let Some(plc) = &app.plc else { return Ok(false) };
     if !vlatproto::plc::valid_plc_did(did) {
         return Ok(false);
