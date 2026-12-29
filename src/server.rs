@@ -202,6 +202,10 @@ pub struct Config {
     pub groups: bool,
     /// `--group-handle-domains`: not offered for a person's handle.
     pub group_handle_domains: Vec<String>,
+    /// `--reserved-handles`: labels reserved beside the reference's list.
+    pub reserved_handles: Vec<String>,
+    /// `--signup-min-age`: the age the sign-up pages ask people to confirm.
+    pub signup_min_age: Option<u8>,
     /// Most records an account's repo in one space holds.
     pub space_repo_max_records: u64,
     /// How long space oplog rows are kept. None: forever.
@@ -417,6 +421,8 @@ impl Default for Config {
             spaces: false,
             groups: false,
             group_handle_domains: Vec::new(),
+            reserved_handles: Vec::new(),
+            signup_min_age: None,
             space_repo_max_records: crate::space::DEFAULT_MAX_RECORDS,
             space_oplog_retention: Some(crate::space::retention::DEFAULT_RETENTION),
             max_import_bytes: crate::xrpc::DEFAULT_MAX_IMPORT_BYTES,

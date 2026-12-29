@@ -1021,7 +1021,9 @@ pub(super) fn ensure_service_handle(app: &App, handle: &str, allow_reserved: boo
     if front.len() > 18 {
         return Err(XrpcError::bad("InvalidHandle", "Handle too long"));
     }
-    if !allow_reserved && crate::handle_policy::is_reserved(front) {
+    if !allow_reserved
+        && (crate::handle_policy::is_reserved(front) || app.config.reserved_handles.iter().any(|r| r == front))
+    {
         return Err(XrpcError::bad("HandleNotAvailable", "Reserved handle"));
     }
     Ok(())
@@ -1496,6 +1498,9 @@ async fn describe_server(State(app): AppState) -> Json<J> {
     if let Some(c) = &app.config.signup_captcha {
         // vlpds.account.startSignup's captchaToken
         vl.insert("signupCaptcha".into(), json!({"provider": c.provider.name(), "siteKey": c.site_key}));
+    }
+    if let Some(age) = app.config.signup_min_age {
+        vl.insert("signupMinAge".into(), json!(age));
     }
     if !vl.is_empty() {
         out["vlpds"] = J::Object(vl);

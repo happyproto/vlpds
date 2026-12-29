@@ -105,6 +105,24 @@ async fn fails_on_invalid_handles() {
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn reserved_handles_add_to_the_reference_list() {
+    let s = TestServer::spawn_with(|c| {
+        c.reserved_handles = vec!["acme".into()];
+        c.signup_min_age = Some(18);
+    })
+    .await;
+    for label in ["acme", "admin"] {
+        let r = try_handle(&s, &format!("{label}.{HANDLE_DOMAIN}")).await;
+        assert_eq!((r.status, r.error_name()), (400, Some("HandleNotAvailable")), "{label}: {}", r.text());
+    }
+    let a = s.create_account("res").await;
+    let body = json!({"did": a.did, "handle": format!("acme.{HANDLE_DOMAIN}")});
+    s.xrpc.post("com.atproto.admin.updateAccountHandle", &body, &Auth::Admin).await.ok();
+    let d = s.xrpc.get("com.atproto.server.describeServer", &[], &Auth::None).await.ok();
+    assert_eq!(d["vlpds"]["signupMinAge"], json!(18), "{d}");
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn disallows_the_email_and_handle_of_a_deactivated_account() {
     let s = TestServer::spawn().await;
     let a = s.create_account("dan").await;

@@ -869,6 +869,14 @@ struct Args {
     /// handle can't be under them.
     #[arg(long, env = "VLPDS_GROUP_HANDLE_DOMAINS", value_delimiter = ',')]
     group_handle_domains: Vec<String>,
+    /// Handle labels reserved beside the reference's list (comma-separated):
+    /// only an admin can give one out on a service domain.
+    #[arg(long, env = "VLPDS_RESERVED_HANDLES", value_delimiter = ',')]
+    reserved_handles: Vec<String>,
+    /// The minimum age to sign up. The sign-up pages ask people to confirm
+    /// it, beside the terms and privacy policy.
+    #[arg(long, env = "VLPDS_SIGNUP_MIN_AGE", value_parser = clap::value_parser!(u8).range(1..))]
+    signup_min_age: Option<u8>,
     /// Most records one account's repo in one space may hold (--spaces).
     /// getRepo exports a space repo as a CAR with one index block, about
     /// 60 bytes per record.
@@ -1812,6 +1820,13 @@ async fn run(args: Args) -> anyhow::Result<()> {
             .map(|d| d.trim().trim_start_matches('.').trim_end_matches('.').to_ascii_lowercase())
             .filter(|d| !d.is_empty())
             .collect(),
+        reserved_handles: args
+            .reserved_handles
+            .iter()
+            .map(|l| l.trim().to_ascii_lowercase())
+            .filter(|l| !l.is_empty())
+            .collect(),
+        signup_min_age: args.signup_min_age,
         space_repo_max_records: args.space_repo_max_records.max(1),
         space_oplog_retention: match args.space_oplog_retention.as_str() {
             "off" | "none" => None,

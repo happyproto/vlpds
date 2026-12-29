@@ -84,6 +84,10 @@ body > main .hint {
   font-size: var(--hv-text-xs);
   margin-top: var(--hv-space-2);
 }
+body > main p.consent {
+  margin-top: var(--hv-space-4);
+  text-wrap: pretty;
+}
 body > main a {
   color: var(--hv-accent);
   text-decoration: none;
