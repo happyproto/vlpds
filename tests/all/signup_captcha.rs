@@ -248,8 +248,7 @@ async fn the_oauth_sign_up_page_shows_the_widget_and_checks_it() {
     assert!(html.contains("<noscript>"), "{html}");
     assert!(!html.contains("name=\"invite_code\""), "{html}");
     let csp = h["content-security-policy"].to_str().unwrap();
-    assert!(csp.contains("script-src https://challenges.cloudflare.com"), "{csp}");
-    assert!(csp.contains("frame-src https://challenges.cloudflare.com"), "{csp}");
+    assert!(csp.contains("' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"), "{csp}");
 
     let label = fresh("cw");
     let (st, h, html) = post_sign_up(&s, &mut b, &ru, &html, &label, None).await;

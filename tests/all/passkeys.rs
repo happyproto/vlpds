@@ -1367,9 +1367,11 @@ async fn without_signup_methods_the_sign_up_page_is_as_before() {
     let mut b = o::Browser::default();
     let (st, h, html) = b.authorize(&s, &f, &ru).await;
     assert_eq!(st, 200, "{html}");
-    assert!(!html.contains("Create with a passkey") && !html.contains("<script"), "{html}");
+    assert!(!html.contains("Create with a passkey") && !html.contains("credentials.create"), "{html}");
+    assert_eq!(html.matches("<script>").count(), 1, "{html}");
     assert!(html.contains("autocomplete=\"new-password\" minlength=\"8\" maxlength=\"256\" required"), "{html}");
-    assert!(!h.get("content-security-policy").unwrap().to_str().unwrap().contains("script-src"));
+    let csp = h.get("content-security-policy").unwrap().to_str().unwrap();
+    assert_eq!(csp.matches("'sha256-").count(), 2, "{csp}");
     // a passkey post is just a sign-up without a password
     let pairs = [
         ("request_uri", ru.as_str()),
