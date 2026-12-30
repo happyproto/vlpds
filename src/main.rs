@@ -600,6 +600,10 @@ struct Args {
     /// and in /brand/brand.css for the landing, account and /migrate pages.
     #[arg(long, env = "VLPDS_BRAND_CSS_FILE")]
     brand_css_file: Option<std::path::PathBuf>,
+    /// Leave the "Operator console" button off the landing page. The console
+    /// stays at /admin.
+    #[arg(long, env = "VLPDS_HIDE_CONSOLE_LINK")]
+    hide_console_link: bool,
     /// Accent color, #rrggbb: buttons, links and focus marks on the branded
     /// pages, and email's (falls back to VLPDS_EMAIL_PRIMARY_COLOR, then
     /// PDS_PRIMARY_COLOR; email's default #067df7). Text on it is black or
@@ -2008,6 +2012,7 @@ fn brand_settings_with(args: &Args, env: impl Fn(&str) -> Option<String>) -> vlp
         terms_of_service_url: args.terms_of_service_url.clone(),
         privacy_policy_url: args.privacy_policy_url.clone(),
         css_file: args.brand_css_file.clone(),
+        hide_console_link: args.hide_console_link,
     }
     .with_fallbacks(env)
 }

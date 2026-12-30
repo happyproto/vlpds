@@ -37,3 +37,10 @@ test('a logo off this origin is ignored; no name falls back to the label', () =>
   assert.equal(b.name, undefined)
   assert.equal(b.label, 'pds.example.com')
 })
+
+test('the console link shows unless the server turns it off, and alone it is not custom branding', () => {
+  assert.equal(readBrand(doc(JSON.stringify({ name: 'Tidepool', label: 'Tidepool', links: [] }))).consoleLink, true)
+  const b = readBrand(doc(JSON.stringify({ name: null, label: 'pds.example.com', links: [], custom: false, consoleLink: false })))
+  assert.equal(b.consoleLink, false)
+  assert.equal(b.custom, false)
+})
