@@ -41,7 +41,8 @@ html:root:has([id="root"])[data-theme="light"] {
 /* ---- Base ------------------------------------------------------------ */
 
 html body:has(> [id="root"]) {
-  background: var(--hv-bg);
+  /* A clear gradient, so Chrome never draws an empty tile as a flat fill, which macOS can show in another shade. */
+  background: var(--hv-bg) linear-gradient(transparent, transparent);
   color: var(--hv-fg);
   font: 14px/1.4 var(--hv-font-sans);
   font-feature-settings: normal;

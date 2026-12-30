@@ -5,7 +5,8 @@ body:has(> main) {
   min-height: 100vh;
   display: grid;
   place-items: center;
-  background: var(--hv-bg);
+  /* As account.css's body. */
+  background: var(--hv-bg) linear-gradient(transparent, transparent);
   color: var(--hv-fg);
   font: var(--hv-text-sm) / 1.4 var(--hv-font-sans);
 }
