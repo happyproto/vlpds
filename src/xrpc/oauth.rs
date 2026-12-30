@@ -2501,9 +2501,7 @@ fn signup_page_with(
     };
     let mut r = flow.page(app, body);
     let captcha = app.config.signup_captcha.as_ref().map(|c| c.provider);
-    if app.config.signup_methods || captcha.is_some() {
-        set_signup_csp(app, &mut r, &flow.form_action(), app.config.signup_methods, captcha);
-    }
+    set_signup_csp(app, &mut r, &flow.form_action(), app.config.signup_methods, captcha);
     *r.status_mut() = status;
     r
 }

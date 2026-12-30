@@ -666,6 +666,30 @@ fn domain_affix(f: &SignupForm) -> String {
     s
 }
 
+/// The full handle for password managers. Unnamed, so never posted.
+fn username_field(f: &SignupForm) -> String {
+    let full = match f.handle {
+        "" => String::new(),
+        h if h.contains('.') => h.to_string(),
+        h => format!("{h}.{}", f.domain),
+    };
+    format!(
+        "<input type=\"text\" id=\"username\" autocomplete=\"username\" value=\"{}\" data-domain=\"{}\" readonly hidden tabindex=\"-1\" aria-hidden=\"true\">",
+        e(&full),
+        e(f.domain)
+    )
+}
+
+/// Fills [`username_field`] from the handle and domain as they change.
+pub const USERNAME_JS: &str =
+    "(function(){var h=document.getElementById('handle'),u=document.getElementById('username');if(!h||!u)return;\
+var s=h.form.elements.domain;function g(){var l=h.value.trim().replace(/^@/,'').toLowerCase();\
+u.value=l?(l.indexOf('.')<0?l+'.'+(s?s.value:u.dataset.domain):l):''}\
+h.addEventListener('input',g);if(s)s.addEventListener('change',g);g()})();";
+
+static USERNAME_JS_HASH: LazyLock<String> =
+    LazyLock::new(|| base64::engine::general_purpose::STANDARD.encode(sha256(USERNAME_JS)));
+
 pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
     let mut b = format!(
         "<h1>Create an account on {}</h1><p class=\"muted\">to continue to</p>{}",
@@ -677,9 +701,10 @@ pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
     }
     b.push_str("<form method=\"post\" action=\"/oauth/authorize/sign-up\">");
     b.push_str(&hidden(ctx));
+    b.push_str(&username_field(f));
     b.push_str(&format!(
         "<label for=\"handle\">Handle</label>\
-<div class=\"affix\"><input type=\"text\" id=\"handle\" name=\"handle\" value=\"{}\" autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" minlength=\"3\" maxlength=\"18\" required autofocus>{}</div>\
+<div class=\"affix\"><input type=\"text\" id=\"handle\" name=\"handle\" value=\"{}\" autocomplete=\"off\" data-1p-ignore autocapitalize=\"none\" spellcheck=\"false\" minlength=\"3\" maxlength=\"18\" required autofocus>{}</div>\
 <p class=\"hint\">3 to 18 letters, digits or hyphens. You can switch to your own domain later.</p>\
 <label for=\"email\">Email</label>\
 <input type=\"email\" id=\"email\" name=\"email\" value=\"{}\" autocomplete=\"email\" required>\
@@ -709,6 +734,7 @@ pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
         "<p class=\"alt\">Already have an account? <a href=\"{}\">Sign in</a></p>",
         e(&screen_url(ctx, "sign-in"))
     ));
+    b.push_str(&format!("<script>{USERNAME_JS}</script>"));
     page(br, "Create an account", &b)
 }
 
@@ -757,9 +783,7 @@ pub fn csp_signup(b: &Brand, form_action: &[String], script: bool, captcha: Opti
     let hcaptcha = captcha == Some(Provider::Hcaptcha);
     let mut out = csp_styled(b, form_action, if hcaptcha { &src } else { "" });
     let hash = if script { format!(" 'sha256-{}'", *SIGNUP_JS_HASH) } else { String::new() };
-    if script || captcha.is_some() {
-        out.push_str(&format!("; script-src{hash}{src}"));
-    }
+    out.push_str(&format!("; script-src 'sha256-{}'{hash}{src}", *USERNAME_JS_HASH));
     if captcha.is_some() {
         out.push_str(&format!("; frame-src{src}"));
     }
@@ -792,9 +816,10 @@ pub fn signup_methods(br: &Brand, ctx: &Ctx, f: &SignupForm, m: &SignupMethods) 
         if m.password_open { "1" } else { "" },
         hidden(ctx)
     ));
+    b.push_str(&username_field(f));
     b.push_str(&format!(
         "<label for=\"handle\">Handle</label>\
-<div class=\"affix\"><input type=\"text\" id=\"handle\" name=\"handle\" value=\"{}\" autocomplete=\"username\" autocapitalize=\"none\" spellcheck=\"false\" minlength=\"3\" maxlength=\"18\" required>{}</div>\
+<div class=\"affix\"><input type=\"text\" id=\"handle\" name=\"handle\" value=\"{}\" autocomplete=\"off\" data-1p-ignore autocapitalize=\"none\" spellcheck=\"false\" minlength=\"3\" maxlength=\"18\" required>{}</div>\
 <p class=\"hint\">3 to 18 letters, digits or hyphens. You can switch to your own domain later.</p>\
 <label for=\"email\">Email</label>\
 <input type=\"email\" id=\"email\" name=\"email\" value=\"{}\" autocomplete=\"email\" required>",
@@ -828,6 +853,7 @@ pub fn signup_methods(br: &Brand, ctx: &Ctx, f: &SignupForm, m: &SignupMethods) 
         "<p class=\"alt\">Already have an account? <a href=\"{}\">Sign in</a></p>",
         e(&screen_url(ctx, "sign-in"))
     ));
+    b.push_str(&format!("<script>{USERNAME_JS}</script>"));
     page_with_script(br, "Create an account", &b, SIGNUP_JS)
 }
 
@@ -1784,18 +1810,53 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn signup_keeps_the_full_handle_for_password_managers() {
+        let b = Brand::default();
+        let ctx = Ctx { request_uri: "r", csrf: "c", client_id: "x", loopback: true, server_name: "s" };
+        let mut f = SignupForm {
+            handle: "alice",
+            domain: "hpy.camp",
+            domains: &[],
+            email: "",
+            invite_code: "",
+            invite_required: false,
+            captcha: None,
+            min_age: None,
+            error: None,
+        };
+        let html = signup(&b, &ctx, &f);
+        assert!(
+            html.contains("<input type=\"text\" id=\"username\" autocomplete=\"username\" value=\"alice.hpy.camp\""),
+            "{html}"
+        );
+        assert!(
+            html.contains("id=\"handle\" name=\"handle\" value=\"alice\" autocomplete=\"off\" data-1p-ignore"),
+            "{html}"
+        );
+        assert!(html.contains(&format!("<script>{USERNAME_JS}</script>")), "{html}");
+        f.handle = "";
+        assert!(signup(&b, &ctx, &f).contains("id=\"username\" autocomplete=\"username\" value=\"\""));
+    }
+
+    #[test]
     fn signup_csp_allows_the_captcha_provider_only_when_asked() {
         let b = Brand::default();
         let plain = csp_signup(&b, &[], false, None);
-        assert_eq!(plain, csp(&b, &[]));
+        assert_eq!(plain, format!("{}; script-src 'sha256-{}'", csp(&b, &[]), *USERNAME_JS_HASH));
         let t = csp_signup(&b, &[], false, Some(Provider::Turnstile));
         assert!(
-            t.ends_with("; script-src https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com"),
+            t.ends_with(&format!(
+                "; script-src 'sha256-{}' https://challenges.cloudflare.com; frame-src https://challenges.cloudflare.com",
+                *USERNAME_JS_HASH
+            )),
             "{t}"
         );
         let both = csp_signup(&b, &[], true, Some(Provider::Turnstile));
         assert!(
-            both.contains(&format!("; script-src 'sha256-{}' https://challenges.cloudflare.com;", *SIGNUP_JS_HASH)),
+            both.contains(&format!(
+                "; script-src 'sha256-{}' 'sha256-{}' https://challenges.cloudflare.com;",
+                *USERNAME_JS_HASH, *SIGNUP_JS_HASH
+            )),
             "{both}"
         );
         let h = csp_signup(&b, &[], false, Some(Provider::Hcaptcha));

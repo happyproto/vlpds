@@ -145,7 +145,8 @@ export function SignUp() {
       <main className="signin">
         <div className="card">
           <div className="inner">
-            <form onSubmit={submit}>
+            <form id="signup" name="signup" method="post" action="/account/signup" onSubmit={submit}>
+              <input type="text" id="username" name="username" autoComplete="username" value={label ? (under ? label : `${label}${domain}`) : ''} readOnly hidden tabIndex={-1} aria-hidden="true" />
               <h1>Create an account</h1>
               <p className="sub">Your repository, handle and keys live on {serverName}. You can move to another server later.</p>
               {d.error ? <Notice kind="err">Server info unavailable; try again shortly.</Notice> : null}
@@ -154,13 +155,16 @@ export function SignUp() {
                 <span className="affix">
                   <input
                     type="text"
+                    id="handle"
+                    name="handle"
                     value={handle}
                     onChange={(e) => {
                       setHandle(e.target.value)
                       const u = domainOf(e.target.value.trim().replace(/^@/, '').toLowerCase(), domains)
                       if (u) setPicked(u)
                     }}
-                    autoComplete="username"
+                    autoComplete="off"
+                    data-1p-ignore
                     autoCapitalize="none"
                     spellCheck={false}
                     minLength={3}
@@ -178,11 +182,13 @@ export function SignUp() {
                 </span>
               </Field>
               <Field label="Email" hint="For password resets and account deletion codes.">
-                <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
+                <input type="email" id="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required />
               </Field>
               <Field label="Password">
                 <input
                   type="password"
+                  id="new-password"
+                  name="new-password"
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
                   autoComplete="new-password"
@@ -198,8 +204,11 @@ export function SignUp() {
                 >
                   <input
                     type="text"
+                    id="invite-code"
+                    name="invite-code"
                     value={invite}
                     onChange={(e) => setInvite(e.target.value)}
+                    autoComplete="off"
                     autoCapitalize="none"
                     spellCheck={false}
                     required={!captcha}
@@ -287,7 +296,7 @@ function CheckEmail({ pending, onChange, onBack }: { pending: Pending; onChange:
       <main className="signin">
         <div className="card">
           <div className="inner">
-            <form onSubmit={confirm}>
+            <form id="signup-confirm" name="signup-confirm" method="post" action="/account/signup" onSubmit={confirm}>
               <h1>Check your email</h1>
               {pending.sent ? (
                 <p className="sub">
@@ -303,6 +312,8 @@ function CheckEmail({ pending, onChange, onBack }: { pending: Pending; onChange:
               <Field label="Code" hint="The email also has a link that confirms with one click, on any device. If you open it somewhere else, come back here and choose Confirm.">
                 <input
                   type="text"
+                  id="one-time-code"
+                  name="one-time-code"
                   value={code}
                   onChange={(e) => setCode(e.target.value)}
                   inputMode="numeric"

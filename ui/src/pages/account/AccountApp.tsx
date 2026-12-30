@@ -550,6 +550,10 @@ export function PasswordReset() {
               </>
             ) : !sent ? (
               <form
+                id="reset-request"
+                name="reset-request"
+                method="post"
+                action="/account/reset"
                 onSubmit={(e) => {
                   e.preventDefault()
                   run(async () => {
@@ -561,7 +565,7 @@ export function PasswordReset() {
                 <p className="sub">We'll email a reset code to the address on your account.</p>
                 <ErrorNotice error={error} />
                 <Field label="Email">
-                  <input type="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus />
+                  <input type="email" id="email" name="email" value={email} onChange={(e) => setEmail(e.target.value)} autoComplete="email" required autoFocus />
                 </Field>
                 <div className="row between">
                   <Link to="/account" className="small">
@@ -575,6 +579,10 @@ export function PasswordReset() {
               </form>
             ) : (
               <form
+                id="reset-password"
+                name="reset-password"
+                method="post"
+                action="/account/reset"
                 onSubmit={(e) => {
                   e.preventDefault()
                   run(async () => {
@@ -584,15 +592,16 @@ export function PasswordReset() {
                   })
                 }}
               >
+                <input type="text" id="username" name="username" autoComplete="username" value={email.trim()} readOnly hidden tabIndex={-1} aria-hidden="true" />
                 <p className="sub">
                   If <b>{email}</b> belongs to an account here, a code is on its way. Codes look like <span className="mono">ABCDE-12345</span>.
                 </p>
                 <ErrorNotice error={error} />
                 <Field label="Reset code">
-                  <input type="text" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="one-time-code" spellCheck={false} required autoFocus />
+                  <input type="text" id="one-time-code" name="one-time-code" value={token} onChange={(e) => setToken(e.target.value)} autoComplete="one-time-code" spellCheck={false} required autoFocus />
                 </Field>
                 <Field label="New password" hint="Changing your password signs out every session, including app passwords' sessions.">
-                  <input type="password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
+                  <input type="password" id="new-password" name="new-password" value={password} onChange={(e) => setPassword(e.target.value)} autoComplete="new-password" minLength={8} required />
                 </Field>
                 <div className="row between">
                   <button type="button" className="btn quiet" onClick={() => setSent(false)}>
