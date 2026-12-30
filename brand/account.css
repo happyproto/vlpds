@@ -94,6 +94,9 @@ html [id="root"] .muted {
 html [id="root"] .small {
   font-size: 12px;
 }
+html [id="root"] .consent {
+  margin: 16px 0 0;
+}
 html [id="root"] p {
   text-wrap: pretty;
 }

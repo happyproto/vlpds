@@ -2483,6 +2483,7 @@ fn signup_page_with(
         invite_code: &v.invite_code,
         invite_required: app.config.invite_required && app.config.signup_captcha.is_none(),
         captcha: app.config.signup_captcha.as_deref(),
+        min_age: app.config.signup_min_age,
         error,
     };
     let ctx = flow.ctx(&csrf, &name);
@@ -4344,6 +4345,7 @@ pub(super) async fn federated_signup_page(
                     invite_code: &v.invite_code,
                     invite_required,
                     captcha: None,
+                    min_age: app.config.signup_min_age,
                     error,
                 },
             },

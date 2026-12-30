@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react'
+import { serverName } from '../lib/brand'
 import { CopyText, Field, Notice, saveBlob } from './ui'
 import { Download } from './icons'
 import { checkDidKey, generateRotationKey, type RotationKey } from '../lib/didkey'
@@ -138,7 +139,7 @@ export function RecoveryKeyPicker({
         <div className="rk-made">
           <Notice kind="warn">
             <p>
-              <b>Save the private key now.</b> It was made in this browser and only its public half is sent to {location.host}: the private key never leaves
+              <b>Save the private key now.</b> It was made in this browser and only its public half is sent to {serverName}: the private key never leaves
               this page, isn't stored anywhere, and can't be shown again. Copy it into a password manager or download it.
             </p>
           </Notice>
@@ -147,7 +148,7 @@ export function RecoveryKeyPicker({
             <dd className="rk-private">
               <CopyText text={made.privateMultikey} />
             </dd>
-            <dt>Public key (the part {location.host} gets)</dt>
+            <dt>Public key (the part {serverName} gets)</dt>
             <dd className="rk-public">
               <CopyText text={made.didKey} />
             </dd>

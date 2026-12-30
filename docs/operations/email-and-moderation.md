@@ -258,6 +258,15 @@ For a manual run, use the provider's test keys: Turnstile's site key `1x00000000
 secret `1x0000000000000000000000000000000AA` always passes, and secret
 `2x0000000000000000000000000000000AA` always fails.
 
+### Terms and a minimum age
+
+With `--terms-of-service-url` or `--privacy-policy-url` set, or `--signup-min-age` (`VLPDS_SIGNUP_MIN_AGE`,
+off), the sign-up pages say what creating an account confirms, under the button: "By creating an account,
+I confirm I'm 18 or older and agree to the Terms of Service and Privacy Policy", with whichever parts are
+set. The OAuth sign-up page, the account app's sign-up and `/migrate`'s "Create my account here" step all
+show it. `describeServer` gives the age as `"vlpds": {"signupMinAge": 18}`, beside the `links`, for an
+app that signs people up itself.
+
 ### Example: Cloudflare Email Service
 
 Cloudflare's Email Sending relay speaks SMTP with an API token as the password. The same token
@@ -490,8 +499,9 @@ deletion".
 
 The reference's reserved-handle list and slur filter are compiled in verbatim
 (`src/handle_policy/`), so updating them takes a release. They apply at createAccount, OAuth sign-up
-and updateHandle, with the reference's error names. An admin (`updateAccountHandle`) skips both,
-but a handle under `--handle-domain` must still be one 3–18 character label. The slur filter also
+and updateHandle, with the reference's error names. `--reserved-handles` (`VLPDS_RESERVED_HANDLES`,
+comma-separated) reserves more labels on top, such as the operator's own name and roles. An admin
+(`updateAccountHandle`) skips both, but a handle under `--handle-domain` must still be one 3–18 character label. The slur filter also
 checks the record key of every create and update (createRecord, putRecord, applyWrites), the same
 as the reference. Deletes aren't checked.
 

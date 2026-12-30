@@ -1,5 +1,6 @@
 import { useMemo, useState, type FormEvent } from 'react'
 import { useCaptcha } from '../../components/Captcha'
+import { Consent } from '../../components/Consent'
 import { BrandFooter, DomainAffix, ErrorNotice, Field, Notice, Spinner, Topbar } from '../../components/ui'
 import { serverName } from '../../lib/brand'
 import { domainOf, personalDomains } from '../../lib/domains'
@@ -8,12 +9,15 @@ import { useLoad } from '../../lib/hooks'
 import { Link, navigate, useSearch } from '../../lib/router'
 import { acall, call, setSession, XrpcError } from '../../lib/xrpc'
 import { admission, CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
+import { consentOf } from '../../lib/consent'
 import { markSignedIn } from './RecoveryKeys'
 
 type Describe = {
   availableUserDomains: string[]
   inviteCodeRequired?: boolean
+  links?: { termsOfService?: string; privacyPolicy?: string }
   vlpds?: {
+    signupMinAge?: number
     signupEmailConfirmation?: boolean
     groups?: boolean
     groupHandleDomains?: string[]
@@ -224,6 +228,7 @@ export function SignUp() {
                   Create account
                 </button>
               </div>
+              <Consent asked={consentOf(d.data)} />
             </form>
           </div>
         </div>

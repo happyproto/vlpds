@@ -10,6 +10,9 @@ import { Link, navigate, useSearch } from '../../lib/router'
 import { call, errText, setSession, XrpcError } from '../../lib/xrpc'
 import { CAPTCHA_COPY, CaptchaProblem, captchaProblem, signupCaptchaOf } from '../../lib/captcha'
 import { useCaptcha } from '../../components/Captcha'
+import { Consent } from '../../components/Consent'
+import { serverName } from '../../lib/brand'
+import { consentOf } from '../../lib/consent'
 import { personalDomains } from '../../lib/domains'
 import {
   clearSecrets,
@@ -43,10 +46,11 @@ type Describe = {
   did: string
   availableUserDomains: string[]
   inviteCodeRequired?: boolean
-  vlpds?: { groupHandleDomains?: string[]; signupCaptcha?: { provider?: string; siteKey?: string } }
+  links?: { termsOfService?: string; privacyPolicy?: string }
+  vlpds?: { groupHandleDomains?: string[]; signupCaptcha?: { provider?: string; siteKey?: string }; signupMinAge?: number }
 }
 
-const here = location.host
+const here = serverName
 
 /** Advanced mode shows the protocol details (DIDs, keys, counts, raw
  * errors); simple mode, the default, the same flow in plain words. */
@@ -309,7 +313,7 @@ function Standing({ saved: s }: { saved: Saved }) {
           )}
         </dd>
         <dt>Identity points to</dt>
-        <dd className="mono">{s.identityDone ? here : oldHost}</dd>
+        <dd className="mono">{s.identityDone ? location.host : oldHost}</dd>
       </dl>
       {!s.identityDone && <p>Until your identity moves, nothing changes for anyone else. You can stop here and keep using {oldHost}.</p>}
     </div>
@@ -1115,6 +1119,7 @@ function CreateStep({
             Create my account here
           </button>
         </div>
+        <Consent asked={consentOf(describe)} />
       </form>
     </Card>
   )

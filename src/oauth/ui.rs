@@ -98,6 +98,7 @@ ul.raw li.gh:first-child{margin-top:0}
 ul.raw li.ig{font-family:inherit;font-style:italic}
 .warn{display:block;margin:6px 0 0;padding:6px 9px;border-left:3px solid var(--amber);background:var(--paper);font-size:13.5px;font-weight:400;color:var(--ink)}
 label.check{display:flex;gap:8px;align-items:center;font-weight:500}
+p.consent{margin:14px 0 0}
 .wide{width:100%}
 form.pk{margin:14px 0 4px}
 .sep{border-top:1px solid var(--rule);margin:18px 0 0}
@@ -612,7 +613,30 @@ pub struct SignupForm<'a> {
     pub invite_required: bool,
     /// `--signup-captcha`: its widget, in place of the invite code.
     pub captcha: Option<&'a Captcha>,
+    /// `--signup-min-age`: confirmed with the terms.
+    pub min_age: Option<u8>,
     pub error: Option<&'a str>,
+}
+
+/// What creating the account confirms: the minimum age and the brand's
+/// terms and privacy policy, whichever are set.
+fn consent_line(br: &Brand, min_age: Option<u8>) -> String {
+    let link = |label: &str, url: &Option<String>| {
+        url.as_ref().map(|u| format!("<a href=\"{}\" target=\"_blank\" rel=\"noopener noreferrer\">{label}</a>", e(u)))
+    };
+    let docs: Vec<String> =
+        [link("Terms of Service", &br.terms_of_service_url), link("Privacy Policy", &br.privacy_policy_url)]
+            .into_iter()
+            .flatten()
+            .collect();
+    let agree = (!docs.is_empty()).then(|| format!("agree to the {}", docs.join(" and ")));
+    let what = match (min_age, agree) {
+        (Some(age), Some(a)) => format!("confirm I'm {age} or older and {a}"),
+        (Some(age), None) => format!("confirm I'm {age} or older"),
+        (None, Some(a)) => a,
+        (None, None) => return String::new(),
+    };
+    format!("<p class=\"hint consent\">By creating an account, I {what}.</p>")
 }
 
 /// The widget's slot (`.captcha`), for the theme to place. The provider's
@@ -677,8 +701,10 @@ pub fn signup(br: &Brand, ctx: &Ctx, f: &SignupForm) -> String {
     }
     b.push_str(
         "<div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"sign-up\">Create account</button>\
-<button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div></form>",
+<button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div>",
     );
+    b.push_str(&consent_line(br, f.min_age));
+    b.push_str("</form>");
     b.push_str(&format!(
         "<p class=\"alt\">Already have an account? <a href=\"{}\">Sign in</a></p>",
         e(&screen_url(ctx, "sign-in"))
@@ -794,8 +820,10 @@ pub fn signup_methods(br: &Brand, ctx: &Ctx, f: &SignupForm, m: &SignupMethods) 
 <label for=\"password\">Password</label>\
 <input type=\"password\" id=\"password\" name=\"password\" autocomplete=\"new-password\" minlength=\"8\" maxlength=\"256\">\
 <div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"sign-up\">Create account</button></div></details>\
-<div class=\"row\"><button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div></form>",
+<div class=\"row\"><button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div>",
     );
+    b.push_str(&consent_line(br, f.min_age));
+    b.push_str("</form>");
     b.push_str(&format!(
         "<p class=\"alt\">Already have an account? <a href=\"{}\">Sign in</a></p>",
         e(&screen_url(ctx, "sign-in"))
@@ -960,8 +988,10 @@ pub fn federated_signup(br: &Brand, ctx: Option<&Ctx>, f: &FederatedSignup) -> S
     }
     b.push_str(
         "<div class=\"row\"><button type=\"submit\" class=\"primary\" name=\"action\" value=\"sign-up\">Create account</button>\
-<button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div></form>",
+<button type=\"submit\" class=\"back\" name=\"action\" value=\"deny\" formnovalidate>Cancel</button></div>",
     );
+    b.push_str(&consent_line(br, s.min_age));
+    b.push_str("</form>");
     page(br, "Create an account", &b)
 }
 
@@ -1787,6 +1817,7 @@ pub(crate) mod tests {
             invite_code: "",
             invite_required: false,
             captcha: None,
+            min_age: None,
             error: None,
         };
         let html = signup(&Brand::default(), &ctx, &f("pds.test", &one));
@@ -1796,6 +1827,40 @@ pub(crate) mod tests {
         assert!(html.contains("<select name=\"domain\""), "{html}");
         assert!(html.contains("<option value=\"group-a.test\" selected>.group-a.test</option>"), "{html}");
         assert!(html.contains("<option value=\"pds.test\">.pds.test</option>"), "{html}");
+    }
+
+    #[test]
+    fn consent_names_what_is_set() {
+        let none = Brand::default();
+        assert_eq!(consent_line(&none, None), "");
+        assert_eq!(
+            consent_line(&none, Some(18)),
+            "<p class=\"hint consent\">By creating an account, I confirm I'm 18 or older.</p>"
+        );
+        let b = branded();
+        let both = consent_line(&b, Some(18));
+        assert!(
+            both.contains("I confirm I'm 18 or older and agree to the <a href=\"https://tidepool.example/terms\""),
+            "{both}"
+        );
+        assert!(both.contains(">Terms of Service</a> and <a href=\"https://tidepool.example/privacy\""), "{both}");
+        let ctx = Ctx { request_uri: "r", csrf: "c", client_id: "x", loopback: true, server_name: "s" };
+        let f = SignupForm {
+            handle: "",
+            domain: "pds.test",
+            domains: &[],
+            email: "",
+            invite_code: "",
+            invite_required: false,
+            captcha: None,
+            min_age: None,
+            error: None,
+        };
+        let html = signup(&b, &ctx, &f);
+        assert!(
+            html.contains("Cancel</button></div><p class=\"hint consent\">By creating an account, I agree to the <a"),
+            "{html}"
+        );
     }
 
     fn branded() -> Brand {
@@ -1995,6 +2060,7 @@ pub(crate) mod tests {
                 invite_code: "",
                 invite_required: captcha.is_none(),
                 captcha,
+                min_age: Some(18),
                 error,
             }
         }

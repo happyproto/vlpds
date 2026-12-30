@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from 'react'
+import { serverName } from '../../lib/brand'
 import { RECOVERY_KEY_GUIDE, RecoveryKeyPicker, type RecoveryKeyChoice } from '../../components/RecoveryKey'
 import { ErrorNotice, Field, Loading, Notice, PageHead, Panel, Spinner } from '../../components/ui'
 import { useAction, useLoad, useSession } from '../../lib/hooks'
@@ -12,7 +13,7 @@ export type PlcData = {
   recommendedRotationKeys: string[]
 }
 
-const here = location.host
+const here = serverName
 
 /** The account's did:plc rotation keys (an error: not on PLC here, nothing to offer). */
 export const usePlcData = () => useLoad<PlcData>(() => acall('vlpds.identity.getPlcData'), [])
