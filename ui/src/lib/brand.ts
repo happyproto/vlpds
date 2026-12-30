@@ -14,9 +14,11 @@ export type Brand = {
   /** Same-origin path of the logo. */
   logo?: string
   links: BrandLink[]
+  /** The landing page's "Operator console" button (off with `--hide-console-link`). */
+  consoleLink: boolean
 }
 
-export const VLPDS: Brand = { custom: false, label: 'vlpds', links: [] }
+export const VLPDS: Brand = { custom: false, label: 'vlpds', links: [], consoleLink: true }
 
 const safeUrl = (u: unknown): u is string => typeof u === 'string' && /^(https:|mailto:)/i.test(u)
 
@@ -24,14 +26,21 @@ export function readBrand(doc: Pick<Document, 'getElementById'>): Brand {
   try {
     const raw = doc.getElementById('vlpds-brand')?.textContent
     if (!raw) return VLPDS
-    const j = JSON.parse(raw) as { name?: unknown; label?: unknown; logo?: unknown; links?: unknown }
+    const j = JSON.parse(raw) as {
+      name?: unknown
+      label?: unknown
+      logo?: unknown
+      links?: unknown
+      custom?: unknown
+      consoleLink?: unknown
+    }
     const name = typeof j.name === 'string' && j.name ? j.name : undefined
     const logo = typeof j.logo === 'string' && j.logo.startsWith('/brand/') ? j.logo : undefined
     const links = Array.isArray(j.links)
       ? j.links.filter((l): l is BrandLink => !!l && typeof l.label === 'string' && safeUrl(l.url))
       : []
     const label = name ?? (typeof j.label === 'string' && j.label ? j.label : 'vlpds')
-    return { custom: true, name, label, logo, links }
+    return { custom: j.custom !== false, name, label, logo, links, consoleLink: j.consoleLink !== false }
   } catch {
     return VLPDS
   }

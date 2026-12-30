@@ -21,6 +21,7 @@ fn sample(public_url: &str) -> vlpds::brand::Brand {
         terms_of_service_url: Some("https://tidepool.example/terms".into()),
         privacy_policy_url: Some("https://tidepool.example/privacy".into()),
         css: None,
+        hide_console_link: false,
     };
     vlpds::brand::Brand::new(parts, public_url).unwrap()
 }
@@ -184,6 +185,7 @@ async fn spa_shells_carry_the_brand_but_console_and_docs_dont() {
         assert_eq!(j["name"], "Tidepool Social", "{p}");
         assert_eq!(j["logo"], json!(brand.logo_src()));
         assert_eq!(j["links"].as_array().unwrap().len(), 4);
+        assert_eq!((&j["custom"], &j["consoleLink"]), (&json!(true), &json!(true)), "{p}");
     }
     assert!(shell("/").await.contains("<title>Tidepool Social</title>"));
     assert!(shell("/account").await.contains("<title>Account · Tidepool Social</title>"));
@@ -198,6 +200,10 @@ async fn spa_shells_carry_the_brand_but_console_and_docs_dont() {
     assert_eq!(html.matches("rel=\"icon\"").count(), 1, "{html}");
     assert!(html.contains(vlpds::brand::DEFAULT_ICON));
     assert!(html.contains("· vlpds</title>"), "{html}");
+    let hidden = spawn_with(|c| c.brand.hide_console_link = true).await;
+    let html = hidden.http.get(format!("{}/", hidden.base)).send().await.unwrap().text().await.unwrap();
+    assert!(html.contains("\"custom\":false") && html.contains("\"consoleLink\":false"), "{html}");
+    assert!(!html.contains("/brand/"), "{html}");
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]

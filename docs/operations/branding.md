@@ -47,6 +47,7 @@ of them, every page looks the way it always has.
 | `--terms-of-service-url` | `PDS_TERMS_OF_SERVICE_URL` | describeServer's `links.termsOfService` and a link under the pages |
 | `--privacy-policy-url` | `PDS_PRIVACY_POLICY_URL` | describeServer's `links.privacyPolicy` and a link under the pages |
 | `--brand-css-file` | | a UTF-8 stylesheet of at most 128 KiB, added after the rules the other flags make. See [Your own stylesheet](#your-own-stylesheet) |
+| `--hide-console-link` | | leaves the "Operator console" button off the landing page. The console stays at `/admin` |
 | `--email-logo-url` | `PDS_LOGO_URL` | email's logo, when it should come from somewhere other than `/brand/logo` |
 
 Each flag also has a `VLPDS_` variable (`VLPDS_BRAND_NAME`, `VLPDS_LOGO_FILE` and so on). A flag

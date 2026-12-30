@@ -47,9 +47,11 @@ export function Landing() {
                 </Link>
               </>
             )}
-            <Link to="/admin" className="btn">
-              Operator console
-            </Link>
+            {brand.consoleLink && (
+              <Link to="/admin" className="btn">
+                Operator console
+              </Link>
+            )}
           </div>
           {/* a full page load: /migrate is served with a CSP that lets it reach your current server */}
           <a href="/migrate" className="move-here">

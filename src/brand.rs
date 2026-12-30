@@ -38,6 +38,7 @@ pub struct Settings {
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
     pub css_file: Option<PathBuf>,
+    pub hide_console_link: bool,
 }
 
 /// Each setting's fallback variables, in order, after its own flag and
@@ -80,6 +81,7 @@ impl Settings {
             terms_of_service_url: fallback("terms_of_service_url", self.terms_of_service_url, &env),
             privacy_policy_url: fallback("privacy_policy_url", self.privacy_policy_url, &env),
             css_file: path(self.css_file),
+            hide_console_link: self.hide_console_link,
         }
     }
 
@@ -105,6 +107,7 @@ impl Settings {
             terms_of_service_url: self.terms_of_service_url,
             privacy_policy_url: self.privacy_policy_url,
             css: read("--brand-css-file", &self.css_file, MAX_CSS_BYTES)?,
+            hide_console_link: self.hide_console_link,
         };
         let b = Brand::new(parts, public_url).map_err(|e| anyhow::anyhow!(e))?;
         for w in b.contrast_warnings() {
@@ -127,6 +130,7 @@ pub struct Parts {
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
     pub css: Option<Vec<u8>>,
+    pub hide_console_link: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -163,6 +167,8 @@ pub struct Brand {
     pub privacy_policy_url: Option<String>,
     /// `--brand-css-file`, after the generated rules on every branded page.
     pub css: Option<Stylesheet>,
+    /// `--hide-console-link`: no "Operator console" button on the landing page.
+    pub hide_console_link: bool,
     /// The OAuth pages' extra stylesheet and its CSP hash.
     oauth_style: Option<(String, String)>,
     spa_css: Option<Bytes>,
@@ -365,6 +371,7 @@ impl Brand {
             terms_of_service_url: url("--terms-of-service-url", &p.terms_of_service_url, false)?,
             privacy_policy_url: url("--privacy-policy-url", &p.privacy_policy_url, false)?,
             css: p.css.map(|c| stylesheet("--brand-css-file", c)).transpose()?,
+            hide_console_link: p.hide_console_link,
             ..Default::default()
         };
         b.oauth_style = b.build_oauth_style().map(|css| {
@@ -504,7 +511,7 @@ nav.bl a{color:var(--ink2)}",
         if self.spa_css.is_some() {
             h.push_str(&format!("\n    <link rel=\"stylesheet\" href=\"{CSS_PATH}?v={}\" />", self.css_tag));
         }
-        if !self.is_default() {
+        if !self.is_default() || self.hide_console_link {
             h.push_str(&format!(
                 "\n    <script type=\"application/json\" id=\"vlpds-brand\">{}</script>",
                 json_for_html(&self.spa_config())
@@ -519,6 +526,8 @@ nav.bl a{color:var(--ink2)}",
             "label": self.label,
             "logo": self.logo_src(),
             "links": self.links().iter().map(|(t, u)| serde_json::json!({"label": t, "url": u})).collect::<Vec<_>>(),
+            "custom": !self.is_default(),
+            "consoleLink": !self.hide_console_link,
         })
     }
 
@@ -789,6 +798,16 @@ pub(crate) mod tests {
     }
 
     #[test]
+    fn hiding_the_console_link_alone_writes_only_that() {
+        let b = Brand::new(Parts { hide_console_link: true, ..Default::default() }, URL).unwrap();
+        assert!(b.is_default() && b.oauth_style().is_none() && b.spa_css().is_none());
+        let head = b.spa_head();
+        let data = head.split("id=\"vlpds-brand\">").nth(1).unwrap().strip_suffix("</script>").unwrap();
+        let j: serde_json::Value = serde_json::from_str(data).unwrap();
+        assert_eq!((&j["custom"], &j["consoleLink"]), (&serde_json::json!(false), &serde_json::json!(false)));
+    }
+
+    #[test]
     fn styles_and_head_carry_only_checked_values() {
         let b = Brand::new(
             Parts {
@@ -867,6 +886,7 @@ pub(crate) mod tests {
                 terms_of_service_url: Some("https://happyproto.at/terms".into()),
                 privacy_policy_url: Some("https://happyproto.at/privacy".into()),
                 css: Some(css),
+                hide_console_link: true,
             },
             "https://pds.happyproto.at",
         )
@@ -893,6 +913,7 @@ pub(crate) mod tests {
             terms_of_service_url: Some("https://tidepool.example/terms".into()),
             privacy_policy_url: Some("https://tidepool.example/privacy".into()),
             css: None,
+            hide_console_link: false,
         }
     }
 }
