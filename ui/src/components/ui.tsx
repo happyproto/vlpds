@@ -1,9 +1,9 @@
-import { useEffect, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
 import { errText } from '../lib/xrpc'
 import { setTheme, useTheme, type Theme } from '../lib/hooks'
 import { Link } from '../lib/router'
 import * as I from './icons'
-import { brand as operatorBrand, VLPDS } from '../lib/brand'
+import { brand as operatorBrand, VLPDS, type BrandHeader, type HeaderButton } from '../lib/brand'
 
 export function Notice({ kind = 'info', children }: { kind?: 'info' | 'ok' | 'warn' | 'err'; children: ReactNode }) {
   const Icon = kind === 'ok' ? I.Check : kind === 'info' ? I.Info : I.Alert
@@ -426,6 +426,106 @@ export function Topbar({ where, own, children }: { where?: string; own?: boolean
       </header>
       <div className="strata" aria-hidden="true" />
     </>
+  )
+}
+
+/** Up to this width the site bar's links fold into its menu. */
+const SITE_MENU_QUERY = '(max-width: 839px)'
+
+const signedIn = (cookie: string) => document.cookie.split(/;\s*/).includes(`${cookie}=1`)
+
+function HeaderButtonLink({ button }: { button: HeaderButton }) {
+  const [label, setLabel] = useState(() => (button.signedIn && signedIn(button.signedIn.cookie) ? button.signedIn.label : button.label))
+  useEffect(() => {
+    const s = button.signedIn
+    if (!s) return
+    const relabel = () => setLabel(signedIn(s.cookie) ? s.label : button.label)
+    addEventListener('pageshow', relabel)
+    return () => removeEventListener('pageshow', relabel)
+  }, [button])
+  return (
+    <a className={button.primary ? 'hv-button hv-button--primary' : 'hv-button'} href={button.url} aria-label={button.ariaLabel}>
+      <span className="hv-button-body">{label}</span>
+    </a>
+  )
+}
+
+/**
+ * The operator's site bar (`--brand-header-file`), in HappyUI's top bar
+ * markup, for the landing and account pages. Without one, the plain header.
+ */
+export function SiteTopbar({ where, children }: { where?: string; children?: ReactNode }) {
+  const header = operatorBrand.header
+  return header ? <SiteBar header={header}>{children}</SiteBar> : <Topbar where={where}>{children}</Topbar>
+}
+
+function SiteBar({ header, children }: { header: BrandHeader; children?: ReactNode }) {
+  const b = operatorBrand
+  const panel = useId()
+  const bar = useRef<HTMLElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
+  const [open, setOpen] = useState(false)
+  useEffect(() => {
+    if (!open) return
+    const narrow = matchMedia(SITE_MENU_QUERY)
+    const widen = () => !narrow.matches && setOpen(false)
+    const press = (e: MouseEvent) => {
+      const target = e.target instanceof Element ? e.target : null
+      if (!target || !bar.current?.contains(target) || (target.closest(`[id="${panel}"]`) && target.closest('a[href]'))) setOpen(false)
+    }
+    const key = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return
+      setOpen(false)
+      if (e.target instanceof Node && bar.current?.contains(e.target)) toggle.current?.focus()
+    }
+    narrow.addEventListener('change', widen)
+    document.addEventListener('click', press)
+    document.addEventListener('keydown', key)
+    return () => {
+      narrow.removeEventListener('change', widen)
+      document.removeEventListener('click', press)
+      document.removeEventListener('keydown', key)
+    }
+  }, [open, panel])
+  return (
+    <header ref={bar} className="hv-site-header hv-top-bar" data-menu={open ? 'open' : 'closed'}>
+      <div className="hv-site-header-inner">
+        <Link to="/" className="hv-site-home" aria-label={`${b.label} home`}>
+          {b.logo && <img className="hv-logotype" src={b.logo} alt="" />}
+          {b.name && <span className="hv-site-name">{b.name}</span>}
+          {header.tag && <span className="hv-site-tag">{header.tag}</span>}
+        </Link>
+        <button
+          ref={toggle}
+          className="hv-top-bar-toggle"
+          type="button"
+          aria-label="Menu"
+          aria-expanded={open}
+          aria-controls={panel}
+          onClick={() => setOpen((o) => !o)}
+        >
+          <I.Menu />
+        </button>
+        <div className="hv-top-bar-panel" id={panel}>
+          {header.links.length > 0 && (
+            <nav className="hv-top-bar-nav" aria-label={b.label}>
+              {header.links.map((l) => (
+                <a key={l.url + l.label} className="hv-site-link" href={l.url}>
+                  {l.label}
+                </a>
+              ))}
+            </nav>
+          )}
+          <ThemeToggle />
+          <div className="hv-top-bar-buttons">
+            {children}
+            {header.buttons.map((button) => (
+              <HeaderButtonLink key={button.url + button.label} button={button} />
+            ))}
+          </div>
+        </div>
+      </div>
+    </header>
   )
 }
 

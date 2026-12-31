@@ -20,6 +20,11 @@ export const Mark = (p: P) => (
     <rect x="6" y="14" width="10" height="4" rx="1" fill="currentColor" opacity=".35" />
   </svg>
 )
+export const Menu = (p: P) => (
+  <svg {...base} {...p}>
+    <path d="M3.5 6h13M3.5 10h13M3.5 14h13" />
+  </svg>
+)
 export const Sun = (p: P) => (
   <svg {...base} {...p}>
     <circle cx="10" cy="10" r="3.4" />

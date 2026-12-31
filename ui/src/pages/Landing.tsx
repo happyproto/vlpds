@@ -1,5 +1,5 @@
 import { Fragment } from 'react'
-import { Topbar, CopyText, Status } from '../components/ui'
+import { CopyText, SiteTopbar, Status } from '../components/ui'
 import { brand } from '../lib/brand'
 import { useLoad, useSession } from '../lib/hooks'
 import { Link } from '../lib/router'
@@ -21,7 +21,7 @@ export function Landing() {
   const info = d.data
   return (
     <>
-      <Topbar />
+      <SiteTopbar />
       <main className="landing">
         <div>
           <h1 className="host">
