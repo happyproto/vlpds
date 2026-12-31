@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type JSX, type ReactNode } from 'react'
+import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { errText } from '../lib/xrpc'
 import { setTheme, useTheme, type Theme } from '../lib/hooks'
 import { Link } from '../lib/router'
@@ -390,21 +390,47 @@ export function Confirm({
   )
 }
 
+const THEME_ICONS: Record<Theme, string> = {
+  system: 'M2 3h12v8H2zM5.5 14h5M8 11v3',
+  light:
+    'M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06',
+  dark: 'M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z',
+}
+
+/** HappyUI's ThemeSwitch (happyproto/design-system), markup, order and icons. */
 export function ThemeToggle() {
   const t = useTheme()
-  const opts: { v: Theme; label: string; Icon: (p: any) => JSX.Element }[] = [
-    { v: 'light', label: 'Light', Icon: I.Sun },
-    { v: 'dark', label: 'Dark', Icon: I.Moon },
-    { v: 'system', label: 'Match system', Icon: I.Auto },
+  const name = useId()
+  const opts: { v: Theme; label: string }[] = [
+    { v: 'system', label: 'System' },
+    { v: 'light', label: 'Light' },
+    { v: 'dark', label: 'Dark' },
   ]
   return (
-    <div className="seg" role="group" aria-label="Theme">
-      {opts.map(({ v, label, Icon }) => (
-        <button key={v} type="button" aria-pressed={t === v} onClick={() => setTheme(v)} title={label} aria-label={label}>
-          <Icon />
-        </button>
+    <fieldset className="hv-theme-switch">
+      <legend className="sr-only">Theme</legend>
+      {opts.map(({ v, label }) => (
+        <label key={v} title={label}>
+          <input type="radio" name={name} value={v} checked={t === v} onChange={() => setTheme(v)} />
+          <svg
+            className="hv-icon"
+            viewBox="0 0 16 16"
+            width="16"
+            height="16"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.3"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+            aria-hidden="true"
+            focusable="false"
+          >
+            <path d={THEME_ICONS[v]} />
+          </svg>
+          <span className="sr-only">{label}</span>
+        </label>
       ))}
-    </div>
+    </fieldset>
   )
 }
 

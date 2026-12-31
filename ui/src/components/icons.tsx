@@ -25,24 +25,6 @@ export const Menu = (p: P) => (
     <path d="M3.5 6h13M3.5 10h13M3.5 14h13" />
   </svg>
 )
-export const Sun = (p: P) => (
-  <svg {...base} {...p}>
-    <circle cx="10" cy="10" r="3.4" />
-    <path d="M10 2.5v1.8M10 15.7v1.8M2.5 10h1.8M15.7 10h1.8M4.7 4.7l1.3 1.3M14 14l1.3 1.3M4.7 15.3 6 14M14 6l1.3-1.3" />
-  </svg>
-)
-export const Moon = (p: P) => (
-  <svg {...base} {...p}>
-    <path d="M15.8 12.4A6.5 6.5 0 0 1 7.6 4.2a6.5 6.5 0 1 0 8.2 8.2Z" />
-  </svg>
-)
-export const Auto = (p: P) => (
-  <svg {...base} {...p}>
-    <circle cx="10" cy="10" r="6.5" />
-    <path d="M10 3.5v13" />
-    <path d="M10 3.5a6.5 6.5 0 0 1 0 13Z" fill="currentColor" stroke="none" />
-  </svg>
-)
 export const Copy = (p: P) => (
   <svg {...base} {...p}>
     <rect x="7" y="7" width="9.5" height="9.5" rx="1.5" />

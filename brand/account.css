@@ -127,29 +127,29 @@ html [id="root"] .topbar .gh,
 html [id="root"] .strata {
   display: none;
 }
-html [id="root"] .seg {
+html [id="root"] .hv-theme-switch {
   gap: 2px;
   padding: 2px;
-  border: 0;
+  border: 1px solid var(--hv-border);
   border-radius: var(--hv-radius-button);
-  background: var(--hv-well);
 }
-html [id="root"] .seg button {
-  padding: 6px 8px;
+html [id="root"] .hv-theme-switch label {
+  inline-size: var(--hv-control-h-sm);
+  block-size: calc(var(--hv-control-h-sm) - 6px);
   border-radius: var(--hv-radius-nav);
   color: var(--hv-muted);
 }
-html [id="root"] .seg button:hover {
+html [id="root"] .hv-theme-switch label:hover {
   color: var(--hv-fg);
 }
-html [id="root"] .seg button[aria-pressed="true"] {
-  background: var(--hv-surface);
+html [id="root"] .hv-theme-switch label:has(:checked) {
+  background: var(--hv-raised);
   color: var(--hv-fg);
   box-shadow: none;
 }
-html [id="root"] .seg button svg {
-  width: 13px;
-  height: 13px;
+html [id="root"] .hv-theme-switch label:has(:focus-visible) {
+  outline: 2px solid var(--hv-focus);
+  outline-offset: 1px;
 }
 html [id="root"] .brand-links {
   gap: 8px 20px;
@@ -1157,21 +1157,6 @@ html [id="root"] .hv-top-bar .hv-button-body {
   align-items: center;
   padding: var(--hv-space-2-5);
 }
-html [id="root"] .hv-top-bar .seg {
-  padding: 2px;
-  border: 1px solid var(--hv-border);
-  background: transparent;
-}
-html [id="root"] .hv-top-bar .seg button {
-  display: grid;
-  place-items: center;
-  inline-size: var(--hv-control-h-sm);
-  block-size: calc(var(--hv-control-h-sm) - 6px);
-  padding: 0;
-}
-html [id="root"] .hv-top-bar .seg button[aria-pressed="true"] {
-  background: var(--hv-raised);
-}
 @media (max-width: 839px) {
   html [id="root"] .hv-top-bar .hv-site-header-inner {
     min-height: 56px;
@@ -1226,7 +1211,7 @@ html [id="root"] .hv-top-bar .seg button[aria-pressed="true"] {
   html [id="root"] .hv-top-bar[data-menu="open"] .hv-site-link {
     padding-inline: 0;
   }
-  html [id="root"] .hv-top-bar[data-menu="open"] .seg {
+  html [id="root"] .hv-top-bar[data-menu="open"] .hv-theme-switch {
     align-self: flex-start;
   }
   html [id="root"] .hv-top-bar[data-menu="open"] .hv-top-bar-buttons {
