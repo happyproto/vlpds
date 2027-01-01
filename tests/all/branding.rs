@@ -21,6 +21,7 @@ fn sample(public_url: &str) -> vlpds::brand::Brand {
         terms_of_service_url: Some("https://tidepool.example/terms".into()),
         privacy_policy_url: Some("https://tidepool.example/privacy".into()),
         css: None,
+        header: None,
         hide_console_link: false,
     };
     vlpds::brand::Brand::new(parts, public_url).unwrap()

@@ -1,0 +1,22 @@
+{
+  "tag": "pds",
+  "links": [
+    { "label": "Pricing", "url": "https://happyproto.at/pricing/" },
+    { "label": "Docs", "url": "https://happyproto.at/docs/" },
+    { "label": "Blog", "url": "https://happyproto.at/blog/" },
+    { "label": "FAQ", "url": "https://happyproto.at/faq/" }
+  ],
+  "buttons": [
+    {
+      "label": "Log in",
+      "url": "https://dashboard.happyproto.at/",
+      "signedIn": { "cookie": "hp_signed_in", "label": "Dashboard" }
+    },
+    {
+      "label": "Start free trial",
+      "url": "https://dashboard.happyproto.at/",
+      "primary": true,
+      "ariaLabel": "Start free trial: go to sign up"
+    }
+  ]
+}

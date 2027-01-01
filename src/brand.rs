@@ -12,6 +12,11 @@ use std::path::PathBuf;
 
 pub const MAX_IMAGE_BYTES: usize = 256 * 1024;
 pub const MAX_CSS_BYTES: usize = 128 * 1024;
+pub const MAX_HEADER_BYTES: usize = 16 * 1024;
+pub const MAX_HEADER_LINKS: usize = 8;
+pub const MAX_HEADER_BUTTONS: usize = 3;
+pub const MAX_HEADER_TEXT: usize = 40;
+pub const MAX_HEADER_NAME: usize = 80;
 pub const MAX_NAME_CHARS: usize = 64;
 pub const MAX_URL: usize = 512;
 pub const LOGO_PATH: &str = "/brand/logo";
@@ -38,6 +43,7 @@ pub struct Settings {
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
     pub css_file: Option<PathBuf>,
+    pub header_file: Option<PathBuf>,
     pub hide_console_link: bool,
 }
 
@@ -81,6 +87,7 @@ impl Settings {
             terms_of_service_url: fallback("terms_of_service_url", self.terms_of_service_url, &env),
             privacy_policy_url: fallback("privacy_policy_url", self.privacy_policy_url, &env),
             css_file: path(self.css_file),
+            header_file: path(self.header_file),
             hide_console_link: self.hide_console_link,
         }
     }
@@ -107,6 +114,7 @@ impl Settings {
             terms_of_service_url: self.terms_of_service_url,
             privacy_policy_url: self.privacy_policy_url,
             css: read("--brand-css-file", &self.css_file, MAX_CSS_BYTES)?,
+            header: read("--brand-header-file", &self.header_file, MAX_HEADER_BYTES)?,
             hide_console_link: self.hide_console_link,
         };
         let b = Brand::new(parts, public_url).map_err(|e| anyhow::anyhow!(e))?;
@@ -130,6 +138,7 @@ pub struct Parts {
     pub terms_of_service_url: Option<String>,
     pub privacy_policy_url: Option<String>,
     pub css: Option<Vec<u8>>,
+    pub header: Option<Vec<u8>>,
     pub hide_console_link: bool,
 }
 
@@ -167,6 +176,8 @@ pub struct Brand {
     pub privacy_policy_url: Option<String>,
     /// `--brand-css-file`, after the generated rules on every branded page.
     pub css: Option<Stylesheet>,
+    /// `--brand-header-file`: the site bar on the landing and account pages.
+    pub header: Option<Header>,
     /// `--hide-console-link`: no "Operator console" button on the landing page.
     pub hide_console_link: bool,
     /// The OAuth pages' extra stylesheet and its CSP hash.
@@ -284,6 +295,141 @@ pub fn link(flag: &str, s: &str, mailto: bool) -> Result<String, String> {
     Ok(s.to_string())
 }
 
+/// The site bar the landing and account pages put in place of the plain
+/// header: the operator's own site's links and buttons.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct Header {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    pub links: Vec<HeaderLink>,
+    pub buttons: Vec<HeaderButton>,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct HeaderLink {
+    pub label: String,
+    pub url: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct HeaderButton {
+    pub label: String,
+    pub url: String,
+    pub primary: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub aria_label: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub signed_in: Option<SignedIn>,
+}
+
+/// The button's label while `cookie` is `1`, a flag the operator's own site
+/// sets on its domain. vlpds only reads it.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
+pub struct SignedIn {
+    pub cookie: String,
+    pub label: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawHeader {
+    tag: Option<String>,
+    #[serde(default)]
+    links: Vec<RawLink>,
+    #[serde(default)]
+    buttons: Vec<RawButton>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawLink {
+    label: String,
+    url: String,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields, rename_all = "camelCase")]
+struct RawButton {
+    label: String,
+    url: String,
+    #[serde(default)]
+    primary: bool,
+    aria_label: Option<String>,
+    signed_in: Option<RawSignedIn>,
+}
+
+#[derive(serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawSignedIn {
+    cookie: String,
+    label: String,
+}
+
+/// A JSON file of `tag`, `links` and `buttons`; every URL https, every
+/// label short plain text.
+pub fn header(flag: &str, bytes: &[u8]) -> Result<Header, String> {
+    let raw: RawHeader = serde_json::from_slice(bytes).map_err(|e| format!("{flag}: {e}"))?;
+    let text = |what: &str, s: &str, max: usize| -> Result<String, String> {
+        let s = s.trim();
+        if s.is_empty() || s.chars().count() > max || s.chars().any(char::is_control) {
+            return Err(format!("{flag}: {what} must be 1 to {max} characters, no control characters"));
+        }
+        Ok(s.to_string())
+    };
+    if raw.links.len() > MAX_HEADER_LINKS {
+        return Err(format!("{flag}: at most {MAX_HEADER_LINKS} links"));
+    }
+    if raw.buttons.len() > MAX_HEADER_BUTTONS {
+        return Err(format!("{flag}: at most {MAX_HEADER_BUTTONS} buttons"));
+    }
+    let links = raw
+        .links
+        .iter()
+        .map(|l| {
+            Ok(HeaderLink {
+                label: text("a link's label", &l.label, MAX_HEADER_TEXT)?,
+                url: link(flag, &l.url, false)?,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let buttons = raw
+        .buttons
+        .iter()
+        .map(|b| {
+            let signed_in = b
+                .signed_in
+                .as_ref()
+                .map(|s| {
+                    let ok = !s.cookie.is_empty()
+                        && s.cookie.len() <= 64
+                        && s.cookie.chars().all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '-');
+                    if !ok {
+                        return Err(format!("{flag}: {:?} isn't a cookie name (letters, digits, - and _)", s.cookie));
+                    }
+                    Ok(SignedIn {
+                        cookie: s.cookie.clone(),
+                        label: text("a signed-in label", &s.label, MAX_HEADER_TEXT)?,
+                    })
+                })
+                .transpose()?;
+            Ok(HeaderButton {
+                label: text("a button's label", &b.label, MAX_HEADER_TEXT)?,
+                url: link(flag, &b.url, false)?,
+                primary: b.primary,
+                aria_label: b
+                    .aria_label
+                    .as_deref()
+                    .map(|a| text("a button's ariaLabel", a, MAX_HEADER_NAME))
+                    .transpose()?,
+                signed_in,
+            })
+        })
+        .collect::<Result<_, String>>()?;
+    let tag = raw.tag.as_deref().map(|t| text("the tag", t, MAX_HEADER_TEXT)).transpose()?;
+    Ok(Header { tag, links, buttons })
+}
+
 fn rgb(hex: &str) -> (f64, f64, f64) {
     let h = hex.trim_start_matches('#');
     let c = |i: usize| u8::from_str_radix(h.get(i..i + 2).unwrap_or("00"), 16).unwrap_or(0) as f64;
@@ -371,6 +517,7 @@ impl Brand {
             terms_of_service_url: url("--terms-of-service-url", &p.terms_of_service_url, false)?,
             privacy_policy_url: url("--privacy-policy-url", &p.privacy_policy_url, false)?,
             css: p.css.map(|c| stylesheet("--brand-css-file", c)).transpose()?,
+            header: p.header.map(|h| header("--brand-header-file", &h)).transpose()?,
             hide_console_link: p.hide_console_link,
             ..Default::default()
         };
@@ -392,6 +539,7 @@ impl Brand {
             && self.favicon.is_none()
             && self.accent.is_none()
             && self.css.is_none()
+            && self.header.is_none()
             && self.links().is_empty()
     }
 
@@ -528,6 +676,7 @@ nav.bl a{color:var(--ink2)}",
             "links": self.links().iter().map(|(t, u)| serde_json::json!({"label": t, "url": u})).collect::<Vec<_>>(),
             "custom": !self.is_default(),
             "consoleLink": !self.hide_console_link,
+            "header": self.header,
         })
     }
 
@@ -787,6 +936,52 @@ pub(crate) mod tests {
         assert!(b.contrast_warnings().is_empty());
     }
 
+    const HEADER: &str = r#"{
+        "tag": "pds",
+        "links": [{ "label": "Pricing", "url": "https://example.com/pricing/" }],
+        "buttons": [
+            { "label": "Log in", "url": "https://dash.example.com/", "signedIn": { "cookie": "ex_signed_in", "label": "Dashboard" } },
+            { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up" }
+        ]
+    }"#;
+
+    #[test]
+    fn header_file_reaches_the_shell() {
+        let b = Brand::new(Parts { header: Some(HEADER.into()), ..Default::default() }, URL).unwrap();
+        assert!(!b.is_default());
+        assert_eq!(
+            b.spa_config()["header"],
+            serde_json::json!({
+                "tag": "pds",
+                "links": [{ "label": "Pricing", "url": "https://example.com/pricing/" }],
+                "buttons": [
+                    { "label": "Log in", "url": "https://dash.example.com/", "primary": false, "signedIn": { "cookie": "ex_signed_in", "label": "Dashboard" } },
+                    { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up" }
+                ]
+            })
+        );
+        assert!(b.spa_head().contains("\"tag\":\"pds\""));
+        assert!(Brand::new(Parts::default(), URL).unwrap().spa_config()["header"].is_null());
+    }
+
+    #[test]
+    fn header_file_refuses_what_a_page_shouldnt_show() {
+        let bad = |json: &str| header("--brand-header-file", json.as_bytes()).unwrap_err();
+        assert!(bad(r#"{"links":[{"label":"Home","url":"http://example.com/"}]}"#).contains("isn't an https: link"));
+        assert!(bad(r#"{"links":[{"label":"","url":"https://example.com/"}]}"#).contains("a link's label"));
+        assert!(bad(
+            r#"{"buttons":[{"label":"Go","url":"https://example.com/","signedIn":{"cookie":"a b","label":"In"}}]}"#
+        )
+        .contains("isn't a cookie name"));
+        assert!(bad(r#"{"tag":"pds","colour":"red"}"#).contains("unknown field"));
+        let many = format!(
+            r#"{{"links":[{}]}}"#,
+            [r#"{"label":"A","url":"https://example.com/"}"#; MAX_HEADER_LINKS + 1].join(",")
+        );
+        assert!(bad(&many).contains("at most 8 links"));
+        assert!(bad("not json").starts_with("--brand-header-file: "));
+    }
+
     #[test]
     fn unbranded_adds_nothing() {
         let b = Brand::new(Parts::default(), URL).unwrap();
@@ -886,6 +1081,7 @@ pub(crate) mod tests {
                 terms_of_service_url: Some("https://happyproto.at/terms".into()),
                 privacy_policy_url: Some("https://happyproto.at/privacy".into()),
                 css: Some(css),
+                header: Some(std::fs::read(root.join("header.json")).unwrap()),
                 hide_console_link: true,
             },
             "https://pds.happyproto.at",
@@ -913,6 +1109,7 @@ pub(crate) mod tests {
             terms_of_service_url: Some("https://tidepool.example/terms".into()),
             privacy_policy_url: Some("https://tidepool.example/privacy".into()),
             css: None,
+            header: None,
             hide_console_link: false,
         }
     }

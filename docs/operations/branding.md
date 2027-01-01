@@ -47,6 +47,7 @@ of them, every page looks the way it always has.
 | `--terms-of-service-url` | `PDS_TERMS_OF_SERVICE_URL` | describeServer's `links.termsOfService` and a link under the pages |
 | `--privacy-policy-url` | `PDS_PRIVACY_POLICY_URL` | describeServer's `links.privacyPolicy` and a link under the pages |
 | `--brand-css-file` | | a UTF-8 stylesheet of at most 128 KiB, added after the rules the other flags make. See [Your own stylesheet](#your-own-stylesheet) |
+| `--brand-header-file` | | a JSON site bar of at most 16 KiB for the landing and account pages. See [A site bar](#a-site-bar) |
 | `--hide-console-link` | | leaves the "Operator console" button off the landing page. The console stays at `/admin` |
 | `--email-logo-url` | `PDS_LOGO_URL` | email's logo, when it should come from somewhere other than `/brand/logo` |
 
@@ -64,6 +65,8 @@ aliases of the server-wide flags.
   body: "`#c2410c` is fine. `red`, `#fff` and `rgb(…)` stop the node with an error naming the flag."
 - title: A link that isn't https
   body: "Every link must be `https://` with a host and no credentials. The support link may also be `mailto:`."
+- title: A site bar vlpds won't show
+  body: "A `--brand-header-file` that isn't JSON, has a field vlpds doesn't know, more than 8 links or 3 buttons, a label over 40 characters, a link that isn't https, or a cookie name with anything but letters, digits, `-` and `_`."
 - title: A stylesheet that could break out of its element
   body: "A `--brand-css-file` that isn't UTF-8, is empty, is over 128 KiB, or contains `</style` anywhere, even in a comment."
 - title: An image vlpds won't serve
@@ -110,6 +113,39 @@ and `nav.bl`; the others are a React app in `#root`. Scope your rules to one or 
 they differ. Fonts must come from your server's own `/fonts/`, since `font-src` is `'self'`, and
 an `@import` from another origin is blocked. Keep the red and amber risk colors on the consent
 page distinct from your accent.
+
+## A site bar
+
+`--brand-header-file` swaps the landing and account pages' header for your own site's bar, so
+someone who lands on your server can get back to the rest of your site. The sign-in, sign-up,
+password reset and /migrate pages keep the plain header, with nothing to click away to.
+
+```json
+{
+  "tag": "pds",
+  "links": [
+    { "label": "Pricing", "url": "https://example.com/pricing/" },
+    { "label": "Docs", "url": "https://example.com/docs/" }
+  ],
+  "buttons": [
+    {
+      "label": "Log in",
+      "url": "https://dashboard.example.com/",
+      "signedIn": { "cookie": "example_signed_in", "label": "Dashboard" }
+    },
+    { "label": "Start free trial", "url": "https://dashboard.example.com/", "primary": true }
+  ]
+}
+```
+
+`tag` goes beside your name. `links` go first, then the theme switch, then `buttons`. A button
+with `primary` is the accent one, and `ariaLabel` gives it a longer accessible name that starts
+with its label. `signedIn` swaps a button's label while a cookie your own site sets on your
+domain is `1`; vlpds only reads it. Below 840px the links and buttons fold into a menu.
+
+The bar is written in [HappyUI](https://github.com/happyproto/design-system)'s top bar markup
+(`hv-top-bar`), with plain styles of vlpds's own underneath, so a `--brand-css-file` with
+HappyUI's rules makes it match a site built on HappyUI.
 
 ## Changing it
 

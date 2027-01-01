@@ -600,6 +600,11 @@ struct Args {
     /// and in /brand/brand.css for the landing, account and /migrate pages.
     #[arg(long, env = "VLPDS_BRAND_CSS_FILE")]
     brand_css_file: Option<std::path::PathBuf>,
+    /// Site bar (JSON, at most 16 KiB) read at startup: a tag beside the
+    /// name, links and buttons to the operator's own site, on the landing and
+    /// account pages. See docs/operations/branding.md.
+    #[arg(long, env = "VLPDS_BRAND_HEADER_FILE")]
+    brand_header_file: Option<std::path::PathBuf>,
     /// Leave the "Operator console" button off the landing page. The console
     /// stays at /admin.
     #[arg(long, env = "VLPDS_HIDE_CONSOLE_LINK")]
@@ -2012,6 +2017,7 @@ fn brand_settings_with(args: &Args, env: impl Fn(&str) -> Option<String>) -> vlp
         terms_of_service_url: args.terms_of_service_url.clone(),
         privacy_policy_url: args.privacy_policy_url.clone(),
         css_file: args.brand_css_file.clone(),
+        header_file: args.brand_header_file.clone(),
         hide_console_link: args.hide_console_link,
     }
     .with_fallbacks(env)

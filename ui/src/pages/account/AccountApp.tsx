@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent, type JSX } from 'react'
-import { BrandFooter, ErrorNotice, Field, Loading, Notice, Spinner, Topbar } from '../../components/ui'
+import { BrandFooter, ErrorNotice, Field, Loading, Notice, SiteTopbar, Spinner, Topbar } from '../../components/ui'
 import { serverName } from '../../lib/brand'
 import { useAction, useActingAsCharacter, useLoad, useOwnerSession, useSession } from '../../lib/hooks'
 import { Link, match, navigate, syncRoute, useSearch } from '../../lib/router'
@@ -121,11 +121,11 @@ function SignedIn({ p }: { p: string }) {
   const current = (to: string) => (to === '/account' ? p === '/account' : p === to || p.startsWith(`${to}/`))
   return (
     <>
-      <Topbar where="Account">
+      <SiteTopbar where="Account">
         <button type="button" className="btn sm" onClick={() => disconnect().then(signOut).then(() => navigate('/account'))}>
           Sign out
         </button>
-      </Topbar>
+      </SiteTopbar>
       <div className="app">
         <aside className="sidenav">
           <div className="who">

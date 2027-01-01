@@ -44,3 +44,36 @@ test('the console link shows unless the server turns it off, and alone it is not
   assert.equal(b.consoleLink, false)
   assert.equal(b.custom, false)
 })
+
+test('reads the site bar, dropping links and buttons that are not https and a cookie name that is not one', () => {
+  const b = readBrand(
+    doc(
+      JSON.stringify({
+        name: 'Tidepool',
+        label: 'Tidepool',
+        links: [],
+        header: {
+          tag: 'pds',
+          links: [
+            { label: 'Pricing', url: 'https://tidepool.example/pricing/' },
+            { label: 'Mail', url: 'mailto:a@tidepool.example' },
+          ],
+          buttons: [
+            { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, signedIn: { cookie: 'tp_in', label: 'Dashboard' } },
+            { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: { cookie: 'a b', label: 'x' } },
+            { label: 'Bad', url: 'javascript:alert(1)' },
+          ],
+        },
+      }),
+    ),
+  )
+  assert.deepEqual(b.header, {
+    tag: 'pds',
+    links: [{ label: 'Pricing', url: 'https://tidepool.example/pricing/' }],
+    buttons: [
+      { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, ariaLabel: undefined, signedIn: { cookie: 'tp_in', label: 'Dashboard' } },
+      { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: undefined },
+    ],
+  })
+  assert.equal(readBrand(doc(JSON.stringify({ name: 'Tidepool', label: 'Tidepool', links: [], header: null }))).header, undefined)
+})

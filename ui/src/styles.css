@@ -261,6 +261,103 @@ ul.plain {
 .topbar .spacer {
   flex: 1;
 }
+/* The operator's site bar (SiteTopbar): HappyUI's top bar markup. These rules sit under :where()
+ * so a brand stylesheet with HappyUI's own wins. */
+:where(.hv-top-bar) {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--sheet);
+  border-bottom: 1px solid var(--rule);
+}
+:where(.hv-top-bar) :where(.hv-site-header-inner) {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  height: 56px;
+  padding: 0 20px;
+}
+:where(.hv-top-bar) :where(.hv-site-home) {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  font-weight: 800;
+  font-size: 18px;
+  color: var(--ink);
+  text-decoration: none;
+}
+:where(.hv-top-bar) :where(.hv-logotype) {
+  height: 28px;
+  width: auto;
+}
+:where(.hv-top-bar) :where(.hv-site-tag) {
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--ink2);
+}
+:where(.hv-top-bar) :where(.hv-top-bar-panel, .hv-top-bar-nav, .hv-top-bar-buttons) {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+:where(.hv-top-bar) :where(.hv-top-bar-panel) {
+  margin-left: auto;
+}
+:where(.hv-top-bar) :where(.hv-site-link) {
+  color: var(--ink2);
+  text-decoration: none;
+}
+:where(.hv-top-bar) :where(.hv-button) {
+  display: inline-flex;
+  align-items: center;
+  min-height: 38px;
+  padding: 0 14px;
+  border: 1px solid var(--rule);
+  border-radius: 5px;
+  color: var(--ink);
+  font-weight: 600;
+  font-size: 14px;
+  text-decoration: none;
+}
+:where(.hv-top-bar) :where(.hv-button--primary) {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--accent-ink);
+}
+:where(.hv-top-bar) :where(.hv-top-bar-toggle) {
+  display: none;
+}
+@media (max-width: 839px) {
+  :where(.hv-top-bar) :where(.hv-top-bar-toggle) {
+    display: inline-grid;
+    place-items: center;
+    width: 44px;
+    height: 44px;
+    margin-left: auto;
+    border: 0;
+    background: transparent;
+    color: var(--ink);
+  }
+  :where(.hv-top-bar[data-menu='closed']) :where(.hv-top-bar-panel) {
+    display: none;
+  }
+  :where(.hv-top-bar[data-menu='open']) :where(.hv-top-bar-panel) {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    right: 0;
+    flex-direction: column;
+    align-items: stretch;
+    padding: 8px 20px 16px;
+    background: var(--sheet);
+    border-bottom: 1px solid var(--rule);
+  }
+  :where(.hv-top-bar[data-menu='open']) :where(.hv-top-bar-nav) {
+    flex-direction: column;
+    align-items: stretch;
+  }
+}
 /* The signature: two thin strata under the bar (segment written, state applied). */
 .strata {
   height: 4px;
@@ -268,34 +365,40 @@ ul.plain {
   opacity: 0.9;
 }
 
-.seg {
+.hv-theme-switch {
   display: inline-flex;
+  gap: 2px;
+  margin: 0;
+  padding: 2px;
   border: 1px solid var(--rule);
   border-radius: 6px;
-  padding: 2px;
-  background: var(--paper);
+  min-inline-size: 0;
 }
-.seg button {
-  border: 0;
-  background: transparent;
-  color: var(--ink2);
-  padding: 4px 8px;
+.hv-theme-switch label {
+  display: grid;
+  place-items: center;
+  inline-size: 27px;
+  block-size: 25px;
   border-radius: 4px;
-  font: inherit;
-  font-size: 13px;
+  color: var(--ink2);
   cursor: pointer;
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
 }
-.seg button[aria-pressed='true'] {
+.hv-theme-switch label:hover {
+  color: var(--ink);
+}
+.hv-theme-switch label:has(:checked) {
   background: var(--sheet);
   color: var(--ink);
   box-shadow: 0 0 0 1px var(--rule);
 }
-.seg button svg {
-  width: 15px;
-  height: 15px;
+.hv-theme-switch label:has(:focus-visible) {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}
+.hv-theme-switch input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
 }
 /* the theme switcher's height: its 15px icons plus padding and border */
 .gh {
