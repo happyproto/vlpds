@@ -42,7 +42,7 @@ const server = createServer((req, res) => {
 await new Promise((ok) => server.listen(0, '127.0.0.1', ok))
 const base = `http://127.0.0.1:${server.address().port}`
 
-const bg = { light: 'rgb(245, 245, 245)', dark: 'rgb(6, 6, 6)' }
+const bg = { light: 'rgb(242, 244, 245)', dark: 'rgb(12, 13, 15)' }
 const browser = await chromium.launch()
 const failures = []
 const rows = []
