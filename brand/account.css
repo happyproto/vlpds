@@ -127,29 +127,23 @@ html [id="root"] .topbar .gh,
 html [id="root"] .strata {
   display: none;
 }
-html [id="root"] .hv-theme-switch {
-  gap: 2px;
-  padding: 2px;
-  border: 1px solid var(--hv-border);
+html [id="root"] .hv-theme-toggle {
+  box-sizing: border-box;
+  width: var(--hv-control-h);
+  height: var(--hv-control-h);
+  border-color: var(--hv-raised);
   border-radius: var(--hv-radius-button);
-}
-html [id="root"] .hv-theme-switch label {
-  inline-size: var(--hv-control-h-sm);
-  block-size: calc(var(--hv-control-h-sm) - 6px);
-  border-radius: var(--hv-radius-nav);
-  color: var(--hv-muted);
-}
-html [id="root"] .hv-theme-switch label:hover {
-  color: var(--hv-fg);
-}
-html [id="root"] .hv-theme-switch label:has(:checked) {
   background: var(--hv-raised);
-  color: var(--hv-fg);
-  box-shadow: none;
+  color: var(--hv-fg-secondary);
 }
-html [id="root"] .hv-theme-switch label:has(:focus-visible) {
+html [id="root"] .hv-theme-toggle:hover {
+  border-color: var(--hv-border);
+  background: var(--hv-surface);
+  color: var(--hv-fg);
+}
+html [id="root"] .hv-theme-toggle:focus-visible {
   outline: 2px solid var(--hv-focus);
-  outline-offset: 1px;
+  outline-offset: 2px;
 }
 html [id="root"] .brand-links {
   gap: 8px 20px;
@@ -1211,15 +1205,8 @@ html [id="root"] .hv-top-bar .hv-button-body {
   html [id="root"] .hv-top-bar[data-menu="open"] .hv-site-link {
     padding-inline: 0;
   }
-  html [id="root"] .hv-top-bar[data-menu="open"] .hv-theme-switch {
-    align-self: flex-start;
-  }
-  html [id="root"] .hv-top-bar[data-menu="open"] .hv-top-bar-buttons {
-    display: grid;
-    grid-auto-columns: 1fr;
-    grid-auto-flow: column;
-  }
-  html [id="root"] .hv-top-bar[data-menu="open"] .hv-top-bar-buttons > * {
+  html [id="root"] .hv-top-bar[data-menu="open"] .hv-top-bar-buttons > :not(.hv-theme-toggle) {
+    flex: 1;
     justify-content: center;
   }
 }

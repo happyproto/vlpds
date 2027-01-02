@@ -112,6 +112,12 @@ function subscribeTheme(l: () => void) {
 }
 
 export const useTheme = () => useSyncExternalStore(subscribeTheme, () => theme)
+/** Flips the theme showing; picking the OS's own theme goes back to following it. */
+export function toggleTheme() {
+  const os = media.matches ? 'dark' : 'light'
+  const next = (theme === 'system' ? os : theme) === 'dark' ? 'light' : 'dark'
+  setTheme(next === os ? 'system' : next)
+}
 /** The theme actually showing ("system" resolved). */
 export const useResolvedTheme = () =>
   useSyncExternalStore(subscribeTheme, () => (theme === 'system' ? (media.matches ? 'dark' : 'light') : theme))

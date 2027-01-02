@@ -1,6 +1,6 @@
 import { useEffect, useId, useRef, useState, type ReactNode } from 'react'
 import { errText } from '../lib/xrpc'
-import { setTheme, useTheme, type Theme } from '../lib/hooks'
+import { toggleTheme, useResolvedTheme } from '../lib/hooks'
 import { Link } from '../lib/router'
 import * as I from './icons'
 import { brand as operatorBrand, VLPDS, type BrandHeader, type HeaderButton } from '../lib/brand'
@@ -390,47 +390,33 @@ export function Confirm({
   )
 }
 
-const THEME_ICONS: Record<Theme, string> = {
-  system: 'M2 3h12v8H2zM5.5 14h5M8 11v3',
+const THEME_ICONS: Record<'light' | 'dark', string> = {
   light:
     'M8 10.5a2.5 2.5 0 1 0 0-5 2.5 2.5 0 0 0 0 5zM8 1.5V3M8 13v1.5M1.5 8H3M13 8h1.5M3.4 3.4l1.06 1.06M11.54 11.54l1.06 1.06M3.4 12.6l1.06-1.06M11.54 4.46l1.06-1.06',
   dark: 'M13.5 9.5A5.5 5.5 0 0 1 6.5 2.5a5.5 5.5 0 1 0 7 7z',
 }
 
-/** HappyUI's ThemeSwitch (happyproto/design-system), markup, order and icons. */
+/** HappyUI's ThemeToggle (happyproto/design-system): one button, named for the theme it switches to. */
 export function ThemeToggle() {
-  const t = useTheme()
-  const name = useId()
-  const opts: { v: Theme; label: string }[] = [
-    { v: 'system', label: 'System' },
-    { v: 'light', label: 'Light' },
-    { v: 'dark', label: 'Dark' },
-  ]
+  const next = useResolvedTheme() === 'dark' ? 'light' : 'dark'
   return (
-    <fieldset className="hv-theme-switch">
-      <legend className="sr-only">Theme</legend>
-      {opts.map(({ v, label }) => (
-        <label key={v} title={label}>
-          <input type="radio" name={name} value={v} checked={t === v} onChange={() => setTheme(v)} />
-          <svg
-            className="hv-icon"
-            viewBox="0 0 16 16"
-            width="16"
-            height="16"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="1.3"
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            aria-hidden="true"
-            focusable="false"
-          >
-            <path d={THEME_ICONS[v]} />
-          </svg>
-          <span className="sr-only">{label}</span>
-        </label>
-      ))}
-    </fieldset>
+    <button type="button" className="hv-icon-button hv-icon-button--secondary hv-theme-toggle" aria-label={`Switch to ${next} theme`} onClick={toggleTheme}>
+      <svg
+        className="hv-icon"
+        viewBox="0 0 16 16"
+        width="16"
+        height="16"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.3"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        aria-hidden="true"
+        focusable="false"
+      >
+        <path d={THEME_ICONS[next]} />
+      </svg>
+    </button>
   )
 }
 
@@ -461,17 +447,19 @@ const SITE_MENU_QUERY = '(max-width: 839px)'
 const signedIn = (cookie: string) => document.cookie.split(/;\s*/).includes(`${cookie}=1`)
 
 function HeaderButtonLink({ button }: { button: HeaderButton }) {
-  const [label, setLabel] = useState(() => (button.signedIn && signedIn(button.signedIn.cookie) ? button.signedIn.label : button.label))
+  const cookie = button.signedIn?.cookie
+  const [on, setOn] = useState(() => !!cookie && signedIn(cookie))
   useEffect(() => {
-    const s = button.signedIn
-    if (!s) return
-    const relabel = () => setLabel(signedIn(s.cookie) ? s.label : button.label)
-    addEventListener('pageshow', relabel)
-    return () => removeEventListener('pageshow', relabel)
-  }, [button])
+    if (!cookie) return
+    const recheck = () => setOn(signedIn(cookie))
+    addEventListener('pageshow', recheck)
+    return () => removeEventListener('pageshow', recheck)
+  }, [cookie])
+  const s = on ? button.signedIn : undefined
+  if (s?.hidden) return null
   return (
-    <a className={button.primary ? 'hv-button hv-button--primary' : 'hv-button'} href={button.url} aria-label={button.ariaLabel}>
-      <span className="hv-button-body">{label}</span>
+    <a className={button.primary || s?.primary ? 'hv-button hv-button--primary' : 'hv-button'} href={button.url} aria-label={button.ariaLabel}>
+      <span className="hv-button-body">{s?.label ?? button.label}</span>
     </a>
   )
 }
@@ -542,8 +530,8 @@ function SiteBar({ header, children }: { header: BrandHeader; children?: ReactNo
               ))}
             </nav>
           )}
-          <ThemeToggle />
           <div className="hv-top-bar-buttons">
+            <ThemeToggle />
             {children}
             {header.buttons.map((button) => (
               <HeaderButtonLink key={button.url + button.label} button={button} />

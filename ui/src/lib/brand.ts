@@ -4,7 +4,8 @@
 // console and the docs): vlpds's own.
 
 export type BrandLink = { label: string; url: string }
-export type HeaderButton = BrandLink & { primary: boolean; ariaLabel?: string; signedIn?: { cookie: string; label: string } }
+export type SignedIn = { cookie: string; label?: string; primary: boolean; hidden: boolean }
+export type HeaderButton = BrandLink & { primary: boolean; ariaLabel?: string; signedIn?: SignedIn }
 /** `--brand-header-file`: the operator's site bar on the landing and account pages. */
 export type BrandHeader = { tag?: string; links: BrandLink[]; buttons: HeaderButton[] }
 export type Brand = {
@@ -37,9 +38,11 @@ function readHeader(h: unknown): BrandHeader | undefined {
   const button = (b: unknown): HeaderButton | undefined => {
     if (!isLink(b)) return undefined
     const { primary, ariaLabel, signedIn } = b as { primary?: unknown; ariaLabel?: unknown; signedIn?: unknown }
-    const s = signedIn as { cookie?: unknown; label?: unknown } | undefined
-    const signed =
-      s && typeof s.cookie === 'string' && /^[\w-]{1,64}$/.test(s.cookie) && text(s.label) ? { cookie: s.cookie, label: s.label } : undefined
+    const s = signedIn as { cookie?: unknown; label?: unknown; primary?: unknown; hidden?: unknown } | undefined
+    const signed: SignedIn | undefined =
+      s && typeof s.cookie === 'string' && /^[\w-]{1,64}$/.test(s.cookie)
+        ? { cookie: s.cookie, label: text(s.label) ? s.label : undefined, primary: s.primary === true, hidden: s.hidden === true }
+        : undefined
     return { label: b.label, url: b.url, primary: primary === true, ariaLabel: text(ariaLabel) ? ariaLabel : undefined, signedIn: signed }
   }
   return {

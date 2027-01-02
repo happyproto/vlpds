@@ -323,12 +323,18 @@ pub struct HeaderButton {
     pub signed_in: Option<SignedIn>,
 }
 
-/// The button's label while `cookie` is `1`, a flag the operator's own site
-/// sets on its domain. vlpds only reads it.
+/// How the button changes while `cookie` is `1`, a flag the operator's own
+/// site sets on its domain: a new label, the accent style, or hidden. vlpds
+/// only reads it.
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize)]
 pub struct SignedIn {
     pub cookie: String,
-    pub label: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub primary: bool,
+    #[serde(skip_serializing_if = "std::ops::Not::not")]
+    pub hidden: bool,
 }
 
 #[derive(serde::Deserialize)]
@@ -363,7 +369,11 @@ struct RawButton {
 #[serde(deny_unknown_fields)]
 struct RawSignedIn {
     cookie: String,
-    label: String,
+    label: Option<String>,
+    #[serde(default)]
+    primary: bool,
+    #[serde(default)]
+    hidden: bool,
 }
 
 /// A JSON file of `tag`, `links` and `buttons`; every URL https, every
@@ -409,7 +419,9 @@ pub fn header(flag: &str, bytes: &[u8]) -> Result<Header, String> {
                     }
                     Ok(SignedIn {
                         cookie: s.cookie.clone(),
-                        label: text("a signed-in label", &s.label, MAX_HEADER_TEXT)?,
+                        label: s.label.as_deref().map(|l| text("a signed-in label", l, MAX_HEADER_TEXT)).transpose()?,
+                        primary: s.primary,
+                        hidden: s.hidden,
                     })
                 })
                 .transpose()?;
@@ -941,7 +953,7 @@ pub(crate) mod tests {
         "links": [{ "label": "Pricing", "url": "https://example.com/pricing/" }],
         "buttons": [
             { "label": "Log in", "url": "https://dash.example.com/", "signedIn": { "cookie": "ex_signed_in", "label": "Dashboard" } },
-            { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up" }
+            { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up", "signedIn": { "cookie": "ex_signed_in", "hidden": true } }
         ]
     }"#;
 
@@ -956,7 +968,7 @@ pub(crate) mod tests {
                 "links": [{ "label": "Pricing", "url": "https://example.com/pricing/" }],
                 "buttons": [
                     { "label": "Log in", "url": "https://dash.example.com/", "primary": false, "signedIn": { "cookie": "ex_signed_in", "label": "Dashboard" } },
-                    { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up" }
+                    { "label": "Start", "url": "https://dash.example.com/", "primary": true, "ariaLabel": "Start: go to sign up", "signedIn": { "cookie": "ex_signed_in", "hidden": true } }
                 ]
             })
         );
@@ -974,6 +986,10 @@ pub(crate) mod tests {
         )
         .contains("isn't a cookie name"));
         assert!(bad(r#"{"tag":"pds","colour":"red"}"#).contains("unknown field"));
+        assert!(bad(
+            r#"{"buttons":[{"label":"Go","url":"https://example.com/","signedIn":{"cookie":"a","label":""}}]}"#
+        )
+        .contains("a signed-in label"));
         let many = format!(
             r#"{{"links":[{}]}}"#,
             [r#"{"label":"A","url":"https://example.com/"}"#; MAX_HEADER_LINKS + 1].join(",")
