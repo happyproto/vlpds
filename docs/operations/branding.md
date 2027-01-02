@@ -131,17 +131,23 @@ password reset and /migrate pages keep the plain header, with nothing to click a
     {
       "label": "Log in",
       "url": "https://dashboard.example.com/",
-      "signedIn": { "cookie": "example_signed_in", "label": "Dashboard" }
+      "signedIn": { "cookie": "example_signed_in", "label": "Dashboard", "primary": true }
     },
-    { "label": "Start free trial", "url": "https://dashboard.example.com/", "primary": true }
+    {
+      "label": "Start free trial",
+      "url": "https://dashboard.example.com/",
+      "primary": true,
+      "signedIn": { "cookie": "example_signed_in", "hidden": true }
+    }
   ]
 }
 ```
 
-`tag` goes beside your name. `links` go first, then the theme switch, then `buttons`. A button
+`tag` goes beside your name. `links` go first, then the theme toggle, then `buttons`. A button
 with `primary` is the accent one, and `ariaLabel` gives it a longer accessible name that starts
-with its label. `signedIn` swaps a button's label while a cookie your own site sets on your
-domain is `1`; vlpds only reads it. Below 840px the links and buttons fold into a menu.
+with its label. `signedIn` changes a button while a cookie your own site sets on your
+domain is `1`: `label` swaps its label, `primary` makes it the accent one, and `hidden` hides
+it. vlpds only reads the cookie. Below 840px the links and buttons fold into a menu.
 
 The bar is written in [HappyUI](https://github.com/happyproto/design-system)'s top bar markup
 (`hv-top-bar`), with plain styles of vlpds's own underneath, so a `--brand-css-file` with

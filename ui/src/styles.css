@@ -365,42 +365,27 @@ ul.plain {
   opacity: 0.9;
 }
 
-.hv-theme-switch {
-  display: inline-flex;
-  gap: 2px;
-  margin: 0;
-  padding: 2px;
+.hv-theme-toggle {
+  display: inline-grid;
+  place-items: center;
+  width: 31px;
+  height: 31px;
+  padding: 0;
   border: 1px solid var(--rule);
   border-radius: 6px;
-  min-inline-size: 0;
-}
-.hv-theme-switch label {
-  display: grid;
-  place-items: center;
-  inline-size: 27px;
-  block-size: 25px;
-  border-radius: 4px;
+  background: transparent;
   color: var(--ink2);
   cursor: pointer;
 }
-.hv-theme-switch label:hover {
+.hv-theme-toggle:hover {
   color: var(--ink);
+  background: var(--paper);
 }
-.hv-theme-switch label:has(:checked) {
-  background: var(--sheet);
-  color: var(--ink);
-  box-shadow: 0 0 0 1px var(--rule);
-}
-.hv-theme-switch label:has(:focus-visible) {
+.hv-theme-toggle:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 1px;
 }
-.hv-theme-switch input {
-  position: absolute;
-  opacity: 0;
-  pointer-events: none;
-}
-/* the theme switcher's height: its 15px icons plus padding and border */
+/* the theme toggle's height */
 .gh {
   display: inline-flex;
   align-items: center;

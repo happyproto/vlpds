@@ -10,13 +10,14 @@
     {
       "label": "Log in",
       "url": "https://dashboard.happyproto.at/",
-      "signedIn": { "cookie": "hp_signed_in", "label": "Dashboard" }
+      "signedIn": { "cookie": "hp_signed_in", "label": "Dashboard", "primary": true }
     },
     {
       "label": "Start free trial",
       "url": "https://dashboard.happyproto.at/",
       "primary": true,
-      "ariaLabel": "Start free trial: go to sign up"
+      "ariaLabel": "Start free trial: go to sign up",
+      "signedIn": { "cookie": "hp_signed_in", "hidden": true }
     }
   ]
 }

@@ -59,8 +59,9 @@ test('reads the site bar, dropping links and buttons that are not https and a co
             { label: 'Mail', url: 'mailto:a@tidepool.example' },
           ],
           buttons: [
-            { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, signedIn: { cookie: 'tp_in', label: 'Dashboard' } },
-            { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: { cookie: 'a b', label: 'x' } },
+            { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, signedIn: { cookie: 'tp_in', label: 'Dashboard', primary: true } },
+            { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: { cookie: 'tp_in', hidden: true } },
+            { label: 'Help', url: 'https://tidepool.example/help/', signedIn: { cookie: 'a b', label: 'x' } },
             { label: 'Bad', url: 'javascript:alert(1)' },
           ],
         },
@@ -71,8 +72,9 @@ test('reads the site bar, dropping links and buttons that are not https and a co
     tag: 'pds',
     links: [{ label: 'Pricing', url: 'https://tidepool.example/pricing/' }],
     buttons: [
-      { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, ariaLabel: undefined, signedIn: { cookie: 'tp_in', label: 'Dashboard' } },
-      { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: undefined },
+      { label: 'Log in', url: 'https://dash.tidepool.example/', primary: false, ariaLabel: undefined, signedIn: { cookie: 'tp_in', label: 'Dashboard', primary: true, hidden: false } },
+      { label: 'Start', url: 'https://dash.tidepool.example/', primary: true, ariaLabel: 'Start: sign up', signedIn: { cookie: 'tp_in', label: undefined, primary: false, hidden: true } },
+      { label: 'Help', url: 'https://tidepool.example/help/', primary: false, ariaLabel: undefined, signedIn: undefined },
     ],
   })
   assert.equal(readBrand(doc(JSON.stringify({ name: 'Tidepool', label: 'Tidepool', links: [], header: null }))).header, undefined)
